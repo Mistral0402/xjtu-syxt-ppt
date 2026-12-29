@@ -5,7 +5,7 @@ TARGET_DIR="${XJTU_PPT_INSTALL_DIR:-$HOME/.xjtu-syxt-ppt/extension}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 echo ""
-echo "xjtu-syxt-ppt 助手 v1.1.0"
+echo "xjtu-syxt-ppt 助手 v1.2.0"
 echo "--------------------------------------------------"
 
 rm -rf "$TARGET_DIR"
@@ -47,7 +47,6 @@ else
 fi
 
 if [ "$(uname)" = "Darwin" ]; then
-  open -R "$TARGET_DIR" || true
   if [ -d "/Applications/Google Chrome.app" ]; then
     open -a "Google Chrome" "chrome://extensions" || true
   elif [ -d "/Applications/Microsoft Edge.app" ]; then
@@ -56,7 +55,7 @@ if [ "$(uname)" = "Darwin" ]; then
 fi
 
 echo ""
-echo "部署完成，请按浏览器类型导入一次（仅首次需要）："
-echo "  Google Chrome : 打开 chrome://extensions -> 开启右上角「开发者模式」-> 点「加载已解压的扩展程序」或拖入 extension 文件夹"
-echo "  Microsoft Edge: 打开 edge://extensions   -> 开启左侧「开发人员模式」  -> 点「加载解压缩的扩展」或拖入 extension 文件夹"
+echo "部署完成（路径已复制到剪贴板）：$TARGET_DIR"
+echo "  Google Chrome : 打开 chrome://extensions -> 开启右上角「开发者模式」-> 点「加载已解压的扩展程序」选择上述路径"
+echo "  Microsoft Edge: 打开 edge://extensions   -> 开启左侧「开发人员模式」  -> 点「加载解压缩的扩展」选择上述路径"
 echo ""

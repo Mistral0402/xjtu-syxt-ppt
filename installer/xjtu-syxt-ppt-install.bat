@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 setlocal EnableExtensions
-title xjtu-syxt-ppt 助手 (v1.1.0)
+title xjtu-syxt-ppt 助手 (v1.2.0)
 set "XJTU_PPT_SELF=%~f0"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$c = [System.IO.File]::ReadAllText($env:XJTU_PPT_SELF, [System.Text.Encoding]::UTF8); $p = ($c -split '(?m)^#__PS_START__\r?\n', 2)[1]; Invoke-Expression $p"
 set "XJTU_PPT_RC=%ERRORLEVEL%"
@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 
 Write-Host ''
-Write-Host 'xjtu-syxt-ppt 助手 (v1.1.0)' -ForegroundColor Cyan
+Write-Host 'xjtu-syxt-ppt 助手 (v1.2.0)' -ForegroundColor Cyan
 
 $targetDir = if ($env:XJTU_PPT_INSTALL_DIR) { $env:XJTU_PPT_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'xjtu-syxt-ppt\extension' }
 $scriptDir = Split-Path -Parent $env:XJTU_PPT_SELF
@@ -139,9 +139,9 @@ $html = @"
   <div class="card">
     <div class="top">
       <h1>在浏览器中导入 xjtu-syxt-ppt 助手</h1>
-      <span class="ver">已部署 v1.1.0</span>
+      <span class="ver">已部署 v1.2.0</span>
     </div>
-    <p class="sub">扩展路径已复制到剪贴板；若为覆盖升级，直接在扩展管理页点击刷新（↻）即可。</p>
+    <p class="sub">扩展目录路径已复制到剪贴板（也可点击下方「复制路径」再次复制）；若为覆盖升级，直接在扩展管理页点击刷新（↻）即可。</p>
     <div class="path-row">
       <div class="path" id="extPath">$targetDir</div>
       <button class="copy-btn" id="copyBtn">复制路径</button>
@@ -152,7 +152,7 @@ $html = @"
         <ol>
           <li>地址栏打开 <code>chrome://extensions</code></li>
           <li>开启右上角 <strong>开发者模式</strong></li>
-          <li>点左上角 <strong>加载已解压的扩展程序</strong> → 按 <strong>Ctrl+V</strong> 回车（或直接拖入 <code>extension</code> 文件夹）</li>
+          <li>点左上角 <strong>加载已解压的扩展程序</strong> → 地址栏按 <strong>Ctrl+V</strong> 回车并选择该文件夹</li>
         </ol>
       </div>
       <div class="pane">
@@ -160,7 +160,7 @@ $html = @"
         <ol>
           <li>地址栏打开 <code>edge://extensions</code></li>
           <li>开启左侧 <strong>开发人员模式</strong></li>
-          <li>点 <strong>加载解压缩的扩展</strong> → 按 <strong>Ctrl+V</strong> 回车（或直接拖入 <code>extension</code> 文件夹）</li>
+          <li>点右上角 <strong>加载解压缩的扩展</strong> → 地址栏按 <strong>Ctrl+V</strong> 回车并选择该文件夹</li>
         </ol>
       </div>
     </div>
@@ -189,7 +189,7 @@ if ($env:XJTU_PPT_NO_LAUNCH -eq '1') {
 }
 
 try { Set-Clipboard -Value $targetDir } catch {}
-Write-Host '[3/3] 路径已复制，正在打开浏览器扩展页与目录。' -ForegroundColor Cyan
+Write-Host '[3/3] 路径已复制到剪贴板，正在打开浏览器扩展页与引导页。' -ForegroundColor Cyan
 
 $chromePaths = @(
   (Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'),
@@ -219,10 +219,10 @@ if ($defaultProg -match 'Edge' -and $edge) {
 } else {
   Start-Process $guideHtml
 }
-Start-Process explorer.exe ('/select,"' + $targetDir + '"')
 
 Write-Host ''
-Write-Host '  Chrome：chrome://extensions -> 右上角「开发者模式」->「加载已解压的扩展程序」' -ForegroundColor White
-Write-Host '  Edge：  edge://extensions   -> 左侧「开发人员模式」->「加载解压缩的扩展」' -ForegroundColor White
-Write-Host '  （或直接把弹出的 extension 文件夹拖进扩展页；升级点刷新 ↻ 即可）' -ForegroundColor DarkGray
+Write-Host ('  导入路径：' + $targetDir) -ForegroundColor Cyan
+Write-Host '  Chrome：chrome://extensions -> 右上角「开发者模式」->「加载已解压的扩展程序」-> Ctrl+V 回车' -ForegroundColor White
+Write-Host '  Edge：  edge://extensions   -> 左侧「开发人员模式」->「加载解压缩的扩展」-> Ctrl+V 回车' -ForegroundColor White
+Write-Host '  （覆盖升级只需在扩展页点击刷新 ↻ 即可）' -ForegroundColor DarkGray
 Write-Host ''
