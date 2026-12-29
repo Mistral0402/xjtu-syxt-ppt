@@ -25,7 +25,6 @@ jobs:
           node --check extension/offscreen.js
           node --check extension/popup.js
           node --check web/public/browser-exporters.js
-          node --check web/public/mp4-webcodecs.js
           node --check web/public/slide-engine.js
           node --check web/public/xjtu-rms.js
           node --check scripts/pack-crx.mjs
