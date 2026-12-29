@@ -5,7 +5,7 @@ TARGET_DIR="${XJTU_PPT_INSTALL_DIR:-$HOME/.xjtu-syxt-ppt/extension}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 echo ""
-echo "xjtu-syxt-ppt 助手 v1.2.0"
+echo "xjtu-syxt-ppt 助手 v1.2.1"
 echo "--------------------------------------------------"
 
 rm -rf "$TARGET_DIR"
