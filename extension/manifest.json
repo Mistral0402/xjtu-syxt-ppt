@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "xjtu-syxt-ppt 助手",
+  "version": "1.0.0",
+  "description": "面向西安交通大学思源学堂 / 资源管理平台（rms-v5.xjtu.edu.cn）的极速无水印 PPT 提取助手：8 路帧同步解码防脏帧、RGB 漂移补偿 + 边缘结构 + 离线中文 OCR 三重去重、课程目录批量提取、并排对比清理与 A4 双页笔记讲义 PDF 导出。",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "tabs",
+    "offscreen"
+  ],
+  "host_permissions": [
+    "https://rms-v5.xjtu.edu.cn/*"
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "vendor/ocr/*"
+      ],
+      "matches": [
+        "https://rms-v5.xjtu.edu.cn/*"
+      ]
+    }
+  ],
+  "icons": {
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "xjtu-syxt-ppt 助手 — 极速提取西交大录播 PPT",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "128": "icons/icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://rms-v5.xjtu.edu.cn/*"
+      ],
+      "js": [
+        "lib/browser-exporters.js",
+        "lib/slide-engine.js",
+        "lib/xjtu-rms.js",
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  }
+}

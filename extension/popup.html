@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>xjtu-syxt-ppt 助手</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      width: 344px;
+      margin: 0;
+      padding: 16px;
+      background: #0b1120;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    h1 { font-size: 16px; margin: 0 0 4px; display: flex; align-items: center; gap: 6px; }
+    .badge { font-size: 10px; background: linear-gradient(135deg, #0284c7, #10b981); padding: 2px 7px; border-radius: 999px; font-weight: 700; }
+    .sub { font-size: 12px; color: #94a3b8; margin: 0 0 12px; line-height: 1.5; }
+    .info-pill {
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: #111827;
+      border: 1px solid #334155;
+      font-size: 12px;
+      color: #cbd5e1;
+      margin-bottom: 12px;
+      line-height: 1.5;
+    }
+    .info-pill.ok { border-color: #10b981; background: rgba(16, 185, 129, 0.12); color: #a7f3d0; }
+    .info-pill.warn { border-color: #f59e0b; background: rgba(245, 158, 11, 0.12); color: #fde68a; }
+    label { display: block; font-size: 12px; color: #cbd5e1; margin: 8px 0 4px; }
+    select {
+      width: 100%;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #111827;
+      color: #f8fafc;
+      font-size: 12px;
+    }
+    .chk { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #cbd5e1; margin-top: 8px; cursor: pointer; }
+    .btn-row { display: flex; gap: 8px; margin-top: 14px; }
+    .btn {
+      flex: 1;
+      padding: 10px;
+      border: none;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #0284c7, #10b981);
+      color: #fff;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .btn.sec {
+      background: #1e293b;
+      border: 1px solid #334155;
+      color: #e2e8f0;
+      font-weight: 600;
+    }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .hint { margin-top: 10px; font-size: 11px; color: #64748b; line-height: 1.55; }
+  </style>
+</head>
+<body>
+  <h1>xjtu-syxt-ppt 助手 <span class="badge">v1.0.0</span></h1>
+  <p class="sub">帧同步防脏帧 · RGB / 边缘 / 离线 OCR 去重 · 并排清理 · A4 讲义 PDF</p>
+  <div id="videoInfo" class="info-pill">正在检测当前标签页状态...</div>
+
+  <label>提取画面源</label>
+  <select id="streamSelect">
+    <option value="encoder" selected>电脑路 PPT（2路无水印直录，推荐）</option>
+    <option value="instructor">老师路 教室实拍（黑板板书）</option>
+  </select>
+
+  <label>扫描模式（8路并发防漏）</label>
+  <select id="stepSelect">
+    <option value="10|8|18" selected>8路极速防漏（10–18s 自适应 · 推荐）</option>
+    <option value="6|8|12">8路超密精扫（6–12s · 极致防漏）</option>
+    <option value="15|8|24">8路极速概览（15–24s · 最快）</option>
+  </select>
+
+  <label class="chk">
+    <input id="mergeAnimChk" type="checkbox" checked /> 合并逐条渐显 PPT 动画（保留最终完整页）
+  </label>
+  <label class="chk">
+    <input id="globalDedupChk" type="checkbox" checked /> 全局去重（自动折叠老师回翻重复页）
+  </label>
+
+  <div class="btn-row">
+    <button id="dockBtn" class="btn" disabled>打开网页常驻工作窗</button>
+    <button id="startBtn" class="btn sec" disabled>直接提取本节</button>
+  </div>
+  <div class="hint">在 <strong>rms-v5.xjtu.edu.cn</strong> 的课程列表、课程目录与回放页均支持常驻可拖拽小窗，目录页可直接勾选多节课时一并后台提取。</div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
