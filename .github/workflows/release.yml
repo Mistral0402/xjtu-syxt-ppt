@@ -63,20 +63,20 @@ jobs:
           body: |
             ## 产品概览
 
-            **xjtu-syxt-ppt 助手 ${{ steps.meta.outputs.tag }}** 是面向西安交通大学思源学堂 / 资源管理平台（`rms-v5.xjtu.edu.cn`）的独立 Chrome / Edge 浏览器扩展，纯本地离线运行，内置离线中文 OCR 模型，支持课程目录多课时批量提取、三重去重归并多步动画、并排清理相似页以及高清 PPTX / A4 双页笔记讲义 PDF 导出。
+            **xjtu-syxt-ppt 助手 ${{ steps.meta.outputs.tag }}** 是面向西安交通大学思源学堂与资源管理平台（`rms-v5.xjtu.edu.cn`）的独立 Chrome / Edge 浏览器扩展。纯本地离线运行，支持课程目录多课时批量提取、智能去重与多步动画合并、并排对比清理相似页，以及高清 PPTX 与 A4 双页笔记讲义 PDF 导出。
 
-            ### 快速安装（推荐）
-            在 Windows PowerShell 中直接粘贴运行下方单行命令（含国内加速镜像）：
+            ### 快速安装
+            在 Windows PowerShell 中运行以下命令即可自动部署（国内加速通道）：
             ```powershell
             irm https://gh-proxy.com/https://raw.githubusercontent.com/Mistral0402/xjtu-syxt-ppt/main/installer/install.ps1 | iex
             ```
-            或访问在线主页与图文指南：**https://mistral0402.github.io/xjtu-syxt-ppt/**
+            完整使用指南与在线介绍：**https://mistral0402.github.io/xjtu-syxt-ppt/**
 
-            ### 发行包说明
-            - **`xjtu-syxt-ppt.zip`**：清爽 4 项完整离线分享包（含 `extension` 文件夹、`双击一键安装-Windows.bat`、`macOS一键部署.command` 与 `使用与安装指南.html`），适合直接发给班级群零联网安装。
-            - **`xjtu-syxt-ppt-install.bat`**：Windows 一键自动部署脚本（自动国内镜像下载、识别 Edge/Chrome 并打开扩展管理页）。
+            ### 发行文件说明
+            - **`xjtu-syxt-ppt.zip`**：完整离线安装包（含扩展目录、Windows/macOS 部署脚本与离线说明文档）。
+            - **`xjtu-syxt-ppt-install.bat`**：Windows 一键自动部署脚本。
             - **`xjtu-syxt-ppt.crx`**：CRX3 离线安装包。
-            - **`SHA256SUMS.txt`**：全部发行文件的 SHA-256 校验值。
+            - **`SHA256SUMS.txt`**：发行文件的 SHA-256 校验值。
           files: |
             dist/xjtu-syxt-ppt.zip
             dist/xjtu-syxt-ppt.crx
