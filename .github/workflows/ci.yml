@@ -1,0 +1,35 @@
+name: CI Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Syntax & manifest validation
+        run: |
+          node --check extension/background.js
+          node --check extension/content.js
+          node --check extension/offscreen.js
+          node --check extension/popup.js
+          node --check web/public/browser-exporters.js
+          node --check web/public/slide-engine.js
+          node --check web/public/xjtu-rms.js
+          node --check scripts/pack-crx.mjs
+          node --check scripts/pack-release.mjs
+          node -e "const fs=require('fs'); const m=JSON.parse(fs.readFileSync('extension/manifest.json','utf8')); console.log('Manifest OK:', m.name, m.version);"
+
+      - name: Run automated test suite
+        run: npm test
