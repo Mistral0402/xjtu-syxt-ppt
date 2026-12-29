@@ -3,56 +3,57 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>xjtu-syxt-ppt 助手 v1.0.0 — 离线安装与使用指南</title>
+  <title>xjtu-syxt-ppt 助手 v1.1.0 — 离线安装与使用指南</title>
   <style>
     *{box-sizing:border-box}
-    body{margin:0;background:#070c18;color:#f8fafc;font-family:-apple-system,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif;line-height:1.7;padding:30px 18px}
-    .wrap{max-width:780px;margin:0 auto;background:#0f172a;border:1px solid rgba(148,163,184,.18);border-radius:18px;padding:28px 32px}
-    .tag{display:inline-block;padding:3px 10px;border-radius:999px;background:rgba(56,189,248,.14);color:#7dd3fc;font-size:12px;font-weight:700;margin-bottom:8px}
-    h1{margin:0 0 6px;font-size:24px}
-    .sub{color:#94a3b8;font-size:14px;margin:0 0 22px}
-    h2{font-size:16px;color:#7dd3fc;margin:22px 0 10px;border-left:3px solid #0ea5e9;padding-left:10px}
-    .box{background:#0b1120;border:1px solid #1e293b;border-radius:12px;padding:14px 16px;margin-bottom:12px;font-size:13.5px;color:#cbd5e1}
-    ol{margin:6px 0 0;padding-left:20px}
-    li{margin:6px 0}
+    body{margin:0;background:#070c17;color:#f8fafc;font-family:-apple-system,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif;line-height:1.7;padding:30px 18px}
+    .wrap{max-width:740px;margin:0 auto;background:#0f172a;border:1px solid rgba(148,163,184,.2);border-radius:18px;padding:28px 30px}
+    h1{margin:0 0 6px;font-size:22px}
+    .sub{color:#94a3b8;font-size:13.5px;margin:0 0 22px}
+    h2{font-size:15.5px;color:#7dd3fc;margin:22px 0 10px}
+    .grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px}
+    .box{background:#0b1120;border:1px solid #1e293b;border-radius:12px;padding:15px 16px;font-size:13px;color:#cbd5e1}
+    .box h3{margin:0 0 8px;font-size:14.5px;color:#f8fafc}
+    ol{margin:0;padding-left:18px}
+    li{margin:5px 0}
     strong{color:#f8fafc}
-    code{background:#1e293b;color:#7dd3fc;padding:2px 6px;border-radius:5px;font-family:Consolas,monospace;font-size:12.5px}
-    .warn{background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.3);color:#fde68a;border-radius:10px;padding:10px 14px;font-size:12.5px;margin-top:10px}
+    code{background:#1e293b;color:#7dd3fc;padding:1px 5px;border-radius:4px;font-family:Consolas,monospace;font-size:12px}
     a{color:#38bdf8}
+    @media(max-width:620px){.grid{grid-template-columns:1fr}}
   </style>
 </head>
 <body>
   <div class="wrap">
-    <span class="tag">xjtu-syxt-ppt 助手 v1.0.0 · 离线说明文档</span>
-    <h1>安装与使用指南</h1>
-    <p class="sub">本离线包已包含完整扩展文件与离线识别模块，解压后全程无需联网即可安装使用。</p>
+    <h1>xjtu-syxt-ppt 助手 v1.1.0 · 安装与使用指南</h1>
+    <p class="sub">先将压缩包全部解压到固定文件夹，再按下方对应浏览器步骤完成一次性导入（也可直接双击 <code>双击一键安装-Windows.bat</code> 自动部署）。</p>
 
-    <h2>Windows 一键安装（推荐）</h2>
-    <div class="box">
-      <ol>
-        <li>将本压缩包<strong>全部解压</strong>到任意文件夹（请勿在压缩软件预览窗口中直接运行）；</li>
-        <li>双击同目录下的 <code>双击一键安装-Windows.bat</code>；</li>
-        <li>在自动打开的浏览器扩展管理页（Chrome / Edge）开启<strong>开发者模式</strong>，并将弹出的 <code>extension</code> 文件夹<strong>直接拖入页面</strong>即可完成。</li>
-      </ol>
-      <div class="warn">提示：若 Windows 弹出安全拦截提示，点击「更多信息」→「仍要运行」即可；也可跳过脚本，直接使用下方手动加载方式。</div>
-    </div>
-
-    <h2>手动加载（Windows / macOS 通用）</h2>
-    <div class="box">
-      <ol>
-        <li>在 Chrome 地址栏输入 <code>chrome://extensions</code>（Edge 输入 <code>edge://extensions</code>）；</li>
-        <li>开启页面中的<strong>开发者模式</strong>开关；</li>
-        <li>将解压出的 <code>extension</code> 文件夹直接拖入页面，或点击「加载已解压的扩展程序」选择该目录。</li>
-      </ol>
+    <h2>浏览器导入步骤</h2>
+    <div class="grid">
+      <div class="box">
+        <h3>Google Chrome</h3>
+        <ol>
+          <li>地址栏输入 <code>chrome://extensions</code> 回车</li>
+          <li>开启右上角 <strong>开发者模式</strong></li>
+          <li>点击左上角 <strong>加载已解压的扩展程序</strong>，选择本目录内的 <code>extension</code> 文件夹（或直接拖入页面）</li>
+        </ol>
+      </div>
+      <div class="box">
+        <h3>Microsoft Edge</h3>
+        <ol>
+          <li>地址栏输入 <code>edge://extensions</code> 回车</li>
+          <li>开启左侧 <strong>开发人员模式</strong></li>
+          <li>点击 <strong>加载解压缩的扩展</strong>，选择本目录内的 <code>extension</code> 文件夹（或直接拖入页面）</li>
+        </ol>
+      </div>
     </div>
 
     <h2>使用方法</h2>
     <div class="box">
       <ol>
-        <li>登录 <a href="https://rms-v5.xjtu.edu.cn/my-capture-courses" target="_blank" rel="noopener">西安交通大学资源管理平台（rms-v5.xjtu.edu.cn）</a>；</li>
-        <li><strong>批量提取</strong>：进入课程目录页，在右侧常驻工作窗中勾选多节已录制课时，点击「一并提取已选课时」；</li>
-        <li><strong>单节提取</strong>：进入单节回放页，按需选择画面源或自定义时间段后开始提取；</li>
-        <li><strong>校对与导出</strong>：在预览工作台中可进行并排对比清理相似页、框选忽略区、微调重截与手动补截，最后一键导出高清 <strong>PPTX / A4 双页笔记讲义 PDF / ZIP</strong>。</li>
+        <li>登录 <a href="https://rms-v5.xjtu.edu.cn/my-capture-courses" target="_blank" rel="noopener">西安交通大学资源管理平台（rms-v5.xjtu.edu.cn）</a>，页面右侧自动显示常驻工作窗；</li>
+        <li><strong>目录批量提取</strong>：在课程目录页勾选多节已录制课时，点击「一并提取已选课时」；</li>
+        <li><strong>单节提取</strong>：在回放页按需设置时间段或切换画面源后点击开始；</li>
+        <li><strong>校对与导出</strong>：在预览工作台中可进行并排对比清理相似页、框选忽略区、微调补截，最后一键导出 <strong>PPTX / A4 双页笔记讲义 PDF / ZIP</strong>。</li>
       </ol>
     </div>
   </div>
