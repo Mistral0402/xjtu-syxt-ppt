@@ -8,7 +8,6 @@ const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '..');
 
 const Exporters = require(path.join(root, 'web/public/browser-exporters.js'));
-const Mp4WebCodecs = require(path.join(root, 'web/public/mp4-webcodecs.js'));
 const SlideEngine = require(path.join(root, 'web/public/slide-engine.js'));
 const XjtuRms = require(path.join(root, 'web/public/xjtu-rms.js'));
 
@@ -23,14 +22,13 @@ console.log('1. Validating MV3 manifest & bundled offline OCR runtime...');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension/manifest.json'), 'utf8'));
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.name, 'xjtu-syxt-ppt 助手');
-assert.equal(manifest.version, '1.1.0');
+assert.equal(manifest.version, '1.2.0');
 assert.ok(manifest.permissions.includes('offscreen'));
+assert.ok(!manifest.content_scripts[0].js.includes('lib/mp4-webcodecs.js'), 'I-frame-only decoder must not be in content_scripts');
 assert.ok(manifest.content_security_policy.extension_pages.includes('wasm-unsafe-eval'));
 for (const rel of [
   'extension/offscreen.html',
   'extension/offscreen.js',
-  'extension/lib/mp4-webcodecs.js',
-  'web/public/mp4-webcodecs.js',
   'extension/vendor/ocr/tesseract.min.js',
   'extension/vendor/ocr/worker.min.js',
   'extension/vendor/ocr/tesseract-core-simd-lstm.wasm.js',
@@ -238,67 +236,43 @@ const p5 = await SlideEngine.extractSlidesParallelFast({
 assert.equal(p5.slides.length, 1);
 assert.equal(p5.slides[0].jpgDataUrl, 'FULL');
 
-console.log('6. Testing v1.1.0 64-bit DCT pHash, 8x8 tile SSIM containment & MP4 moov/stss keyframe parser...');
-// 6a. pHash invariance under mild brightness drift + separation on distinct slides
-const driftAnim2 = new Uint8Array(anim2.length);
-for (let i = 0; i < anim2.length; i++) driftAnim2[i] = Math.min(255, Math.max(0, anim2[i] - 6));
-const phAnim2 = SlideEngine.computePHash64(anim2);
-const phAnim2Drift = SlideEngine.computePHash64(driftAnim2);
-const phDistinct = SlideEngine.computePHash64(fC);
-assert.ok(SlideEngine.pHashHamming(phAnim2, phAnim2Drift) <= 4, 'Mild brightness drift must stay within pHash <= 4');
-assert.ok(SlideEngine.pHashHamming(phAnim2, phDistinct) >= 10, 'Distinct slide must have large pHash distance');
-
-// 6b. 8x8 tile SSIM structural duplicate, active-tile animation containment, reverse subset & distinct same-header guard
-const ssimDup = SlideEngine.computeBodySSIM(anim2, driftAnim2);
-assert.equal(ssimDup.relation, 'duplicate');
-assert.ok(ssimDup.meanSSIM >= 0.935);
-
-const ssimSup = SlideEngine.computeBodySSIM(anim1, makeAnim(2));
-assert.equal(ssimSup.relation, 'superset');
-assert.equal(SlideEngine.computeBodySSIM(makeAnim(2), anim1).relation, 'subset');
-assert.equal(SlideEngine.computeBodySSIM(sameHdrA, sameHdrB).relation, 'different');
-
-// 6c. Minimal synthesized MP4 moov/stss box verification
-const box = (type, ...parts) => {
-  const payload = Buffer.concat(parts);
-  const out = Buffer.alloc(8 + payload.length);
-  out.writeUInt32BE(out.length, 0);
-  out.write(type, 4, 4, 'ascii');
-  payload.copy(out, 8);
-  return out;
+console.log('6. Testing v1.2.0 strict chronological order, white-bg template protection & installer safety...');
+// 6a. Same-template white-background distinct slides MUST NOT falsely merge or reorder!
+const makeTplSlide = (blockY, blockX, extraBlock) => {
+  const g = new Uint8Array(160 * 90).fill(250);
+  // Shared template header bar + left sidebar stripe + bottom footer bar
+  for (let y = 0; y < 12; y++) for (let x = 0; x < 160; x++) g[y * 160 + x] = (x % 4 === 0) ? 235 : 30;
+  for (let y = 12; y < 84; y++) for (let x = 0; x < 6; x++) g[y * 160 + x] = 40;
+  for (let y = 84; y < 90; y++) for (let x = 0; x < 160; x++) g[y * 160 + x] = 60;
+  // Distinct compact formula block in the white body
+  for (let y = blockY; y < blockY + 10; y++) {
+    for (let x = blockX; x < blockX + 48; x++) g[y * 160 + x] = ((x + y) % 2 === 0) ? 24 : 246;
+  }
+  if (extraBlock) {
+    for (let y = 58; y < 74; y++) {
+      for (let x = 22; x < 132; x++) g[y * 160 + x] = ((x * 3 + y) % 2 === 0) ? 24 : 246;
+    }
+  }
+  return g;
 };
-const u32 = (n) => { const b = Buffer.alloc(4); b.writeUInt32BE(n >>> 0, 0); return b; };
-const fullBox = (type, ver, flags, ...parts) => {
-  const hdr = Buffer.alloc(4);
-  hdr[0] = ver;
-  hdr[1] = (flags >> 16) & 0xff;
-  hdr[2] = (flags >> 8) & 0xff;
-  hdr[3] = flags & 0xff;
-  return box(type, hdr, ...parts);
-};
-const mdhd = fullBox('mdhd', 0, 0, u32(0), u32(0), u32(1000), u32(20000), Buffer.alloc(4));
-const hdlr = fullBox('hdlr', 0, 0, u32(0), Buffer.from('vide', 'ascii'), Buffer.alloc(12));
-const avcC = box('avcC', Buffer.from([1, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x02, 0x67, 0x64, 0x01, 0x00, 0x02, 0x68, 0xee]));
-const avc1Hdr = Buffer.alloc(78);
-avc1Hdr.writeUInt16BE(1920, 24);
-avc1Hdr.writeUInt16BE(1080, 26);
-const avc1 = box('avc1', avc1Hdr, avcC);
-const stsd = fullBox('stsd', 0, 0, u32(1), avc1);
-const stts = fullBox('stts', 0, 0, u32(1), u32(4), u32(5000));
-const stss = fullBox('stss', 0, 0, u32(2), u32(1), u32(3));
-const stsz = fullBox('stsz', 0, 0, u32(0), u32(4), u32(50000), u32(6000), u32(42000), u32(5000));
-const stsc = fullBox('stsc', 0, 0, u32(1), u32(1), u32(4), u32(1));
-const stco = fullBox('stco', 0, 0, u32(1), u32(4096));
-const moov = box('moov', box('trak', box('mdia', mdhd, hdlr, box('minf', box('stbl', stsd, stts, stss, stsz, stsc, stco)))));
+const tpl1 = makeTplSlide(22, 18, false);
+const tpl2 = makeTplSlide(38, 66, false);
+const tpl3 = makeTplSlide(26, 92, false);
+const tpl4 = makeTplSlide(22, 18, true); // Distant chapter (>90s later) with overlapping top formula -> must stay at end, NEVER teleport to index 0!
+const tplRes = SlideEngine.consolidateAnimationSlides([
+  { startSec: 200, endSec: 290, captureSec: 280, gray: tpl3, jpgDataUrl: 'T3' },
+  { startSec: 0, endSec: 90, captureSec: 80, gray: tpl1, jpgDataUrl: 'T1' },
+  { startSec: 320, endSec: 410, captureSec: 400, gray: tpl4, jpgDataUrl: 'T4' },
+  { startSec: 100, endSec: 190, captureSec: 180, gray: tpl2, jpgDataUrl: 'T2' },
+], { mergeAnimations: true, globalDedup: true });
+assert.deepEqual(tplRes.slides.map((s) => s.jpgDataUrl), ['T1', 'T2', 'T3', 'T4'], 'Distinct white-bg template slides must preserve all 4 pages in strict chronological order');
 
-const parsedMp4 = Mp4WebCodecs.parseMoovKeyframes(new Uint8Array(moov));
-assert.ok(parsedMp4, 'parseMoovKeyframes must parse synthesized moov');
-assert.equal(parsedMp4.codec, 'avc1.640028');
-assert.equal(parsedMp4.width, 1920);
-assert.equal(parsedMp4.height, 1080);
-assert.equal(parsedMp4.durationSec, 20);
-assert.equal(parsedMp4.keyframes.length, 2);
-assert.deepEqual(parsedMp4.keyframes[0], { sampleIdx: 0, timeSec: 0, offset: 4096, size: 50000 });
-assert.deepEqual(parsedMp4.keyframes[1], { sampleIdx: 2, timeSec: 10, offset: 60096, size: 42000 });
+// 6b. Installer scripts: no explorer auto-open, no PowerShell array '+' precedence bug, both Chrome & Edge steps present
+for (const rel of ['installer/install.ps1', 'installer/xjtu-syxt-ppt-install.bat']) {
+  const txt = fs.readFileSync(path.join(root, rel), 'utf8');
+  assert.ok(!txt.includes('explorer.exe'), `${rel} must not auto-open Explorer folder`);
+  assert.ok(!/'https:\/\/[^']+'\s*\+\s*\$zipUrl\s*,/.test(txt), `${rel} must not use + before , inside PowerShell array`);
+  assert.ok(txt.includes('chrome://extensions') && txt.includes('edge://extensions'), `${rel} must include Chrome & Edge instructions`);
+}
 
 console.log('\nALL_XJTU_SYXT_PPT_TESTS_PASSED=TRUE');
