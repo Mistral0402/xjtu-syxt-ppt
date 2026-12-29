@@ -837,8 +837,12 @@
     }
 
     // 2. High-resolution animation superset (A = partial first-half, B = complete slide)
+    // Edge recall divides strictly by actual ink/text edges (never by white background), so distinct slides never false-merge!
     if (headerRecallAB >= 0.80) {
-      if (bA < 120 && bB >= bA + 160 && headerSym >= 0.84) {
+      if (bA < 120 && bB >= bA + 140 && headerSym >= 0.84) {
+        return { relation: 'superset', headerSym, headerRecallAB, headerRecallBA, bodyRecallAB, bodyRecallBA, bA, bB };
+      }
+      if (bA >= 40 && bodyRecallAB >= 0.86 && bodyRecallBA <= bodyRecallAB - 0.06 && bB >= bA + 55) {
         return { relation: 'superset', headerSym, headerRecallAB, headerRecallBA, bodyRecallAB, bodyRecallBA, bA, bB };
       }
       if (bA >= 40 && bodyRecallAB >= 0.80 && bodyRecallBA <= bodyRecallAB - 0.08 && bB >= bA + 100) {
@@ -848,7 +852,10 @@
 
     // 3. Reverse subset (A is already complete, B is incomplete back-click)
     if (headerRecallBA >= 0.80) {
-      if (bB < 120 && bA >= bB + 160 && headerSym >= 0.84) {
+      if (bB < 120 && bA >= bB + 140 && headerSym >= 0.84) {
+        return { relation: 'subset', headerSym, headerRecallAB, headerRecallBA, bodyRecallAB, bodyRecallBA, bA, bB };
+      }
+      if (bB >= 40 && bodyRecallBA >= 0.86 && bodyRecallAB <= bodyRecallBA - 0.06 && bA >= bB + 55) {
         return { relation: 'subset', headerSym, headerRecallAB, headerRecallBA, bodyRecallAB, bodyRecallBA, bA, bB };
       }
       if (bB >= 40 && bodyRecallBA >= 0.80 && bodyRecallAB <= bodyRecallBA - 0.08 && bA >= bB + 100) {
@@ -1053,7 +1060,7 @@
         continue;
       }
       let handled = false;
-      // Check against existing slides from most recent backward (window of 8 slides)
+      // Check duplicates within last 8 slides, but restrict non-adjacent superset/subset strictly to tight nearby window (<= 2 slides & <= 90s)
       const minJ = Math.max(0, unique.length - 8);
       for (let j = unique.length - 1; j >= minJ; j--) {
         const prev = unique[j];
@@ -1061,19 +1068,20 @@
         if (!prevOcr) continue;
         const rel = compareOcrSlideTexts(prevOcr, currOcr, getVisualHint(prev, curr));
         if (globalDedup && rel.relation === 'duplicate') {
-          if (rel.lenB >= rel.lenA) adoptFinal(prev, curr, false);
+          if (j === unique.length - 1 && rel.lenB >= rel.lenA) adoptFinal(prev, curr, false);
           else prev.endSec = Math.max(prev.endSec || 0, curr.endSec || 0);
           ocrDuplicateCount++;
           handled = true;
           break;
         }
-        if (mergeAnimations && rel.relation === 'superset') {
+        const withinNearWindow = (unique.length - 1 - j) <= 2 && Math.abs((curr.startSec || 0) - (prev.endSec || prev.startSec || 0)) <= 90;
+        if (mergeAnimations && withinNearWindow && rel.relation === 'superset') {
           adoptFinal(prev, curr, true);
           ocrMergedCount++;
           handled = true;
           break;
         }
-        if (mergeAnimations && rel.relation === 'subset') {
+        if (mergeAnimations && withinNearWindow && rel.relation === 'subset') {
           prev.endSec = Math.max(prev.endSec || 0, curr.endSec || 0);
           prev.mergedSteps = (prev.mergedSteps || 1) + 1;
           ocrMergedCount++;
@@ -1401,17 +1409,8 @@
       if (src.pngDataUrl) target.pngDataUrl = src.pngDataUrl;
     };
 
-    const getPHash = (s) => {
-      if (!s) return null;
-      if (!s._pHash && s.gray) s._pHash = computePHash64(s.gray);
-      return s._pHash || null;
-    };
-
     const resolveSlidePair = (prev, curr) => {
       const pxRel = analyzeSlideRelation(prev.gray, curr.gray);
-      const ssimRel = computeBodySSIM(prev.gray, curr.gray, ignoreRect);
-      const phDist = pHashHamming(getPHash(prev), getPHash(curr));
-      const pHashDup = phDist <= 4 && ssimRel.headerSSIM >= 0.90 && ssimRel.meanSSIM >= 0.90 && Math.abs(ssimRel.activeA - ssimRel.activeB) <= Math.max(4, Math.round(Math.max(ssimRel.activeA, ssimRel.activeB) * 0.08));
 
       let rgbSimilar = false;
       if (prev.rgbSig && curr.rgbSig) {
@@ -1419,37 +1418,32 @@
         if (rgbInfo.isSimilar && !rgbInfo.hasLocalDetail) rgbSimilar = true;
       }
 
-      const headerAlign = Math.max(pxRel.headerSameRatio, ssimRel.headerSSIM);
-
       if (prev.hiResSig && curr.hiResSig) {
         const edgeRel = compareHighResEdges(prev.hiResSig, curr.hiResSig, ignoreRect);
-        const hAll = Math.max(headerAlign, edgeRel.headerSym);
-        if (rgbSimilar || pHashDup || ssimRel.relation === 'duplicate' || edgeRel.relation === 'duplicate' || pxRel.relation === 'duplicate') {
+        const hAll = Math.max(pxRel.headerSameRatio, edgeRel.headerSym);
+        if (rgbSimilar || edgeRel.relation === 'duplicate' || pxRel.relation === 'duplicate') {
           return { relation: 'duplicate', headerSameRatio: hAll };
         }
-        if (ssimRel.relation === 'superset' || edgeRel.relation === 'superset' || pxRel.relation === 'superset') {
+        if (edgeRel.relation === 'superset' || pxRel.relation === 'superset') {
           return { relation: 'superset', headerSameRatio: hAll };
         }
-        if (ssimRel.relation === 'subset' || edgeRel.relation === 'subset' || pxRel.relation === 'subset') {
+        if (edgeRel.relation === 'subset' || pxRel.relation === 'subset') {
           return { relation: 'subset', headerSameRatio: hAll };
         }
         return { relation: 'different', headerSameRatio: hAll };
       }
 
-      if (rgbSimilar || pHashDup || ssimRel.relation === 'duplicate' || pxRel.relation === 'duplicate') {
-        return { relation: 'duplicate', headerSameRatio: Math.max(headerAlign, 0.94) };
+      if (rgbSimilar || pxRel.relation === 'duplicate') {
+        return { relation: 'duplicate', headerSameRatio: Math.max(pxRel.headerSameRatio, 0.94) };
       }
-      if (ssimRel.relation === 'superset' || pxRel.relation === 'superset') {
-        return { relation: 'superset', headerSameRatio: headerAlign };
-      }
-      if (ssimRel.relation === 'subset' || pxRel.relation === 'subset') {
-        return { relation: 'subset', headerSameRatio: headerAlign };
-      }
-      return { relation: 'different', headerSameRatio: headerAlign };
+      return pxRel;
     };
 
     let mergedCount = 0;
     let duplicateCount = 0;
+
+    // Guarantee strictly ascending chronological input before any consolidation!
+    const orderedCandidates = candidates.slice().sort((a, b) => (a.startSec || 0) - (b.startSec || 0) || (a.captureSec || 0) - (b.captureSec || 0));
 
     // Pass 1: Adjacent consolidation (duplicates, forward supersets, and reverse subsets)
     const runAdjacentPass = (list) => {
@@ -1488,10 +1482,10 @@
       return out;
     };
 
-    let slides = runAdjacentPass(candidates);
+    let slides = runAdjacentPass(orderedCandidates);
 
-    // Pass 2: Global dedup & non-adjacent incomplete/complete consolidation
-    // Handles: Step 1 -> desktop/browser switch or back-flip -> Step 2 (complete!)
+    // Pass 2: Safe global dedup & near-window non-adjacent animation consolidation
+    // Strictly preserves chronological order (never teleports distant chapters out of sequence!)
     if (!classroomMode && (globalDedup || mergeAnimations) && slides.length > 1) {
       const unique = [];
       for (const curr of slides) {
@@ -1504,17 +1498,16 @@
             handled = true;
             break;
           }
-          // Non-adjacent animation match requires strong header alignment (>= 0.90)
-          if (mergeAnimations && rel.headerSameRatio >= 0.90) {
+          // Non-adjacent animation match ONLY within tight nearby window (<= 2 slides & <= 90s gap) so chapter order never scrambles!
+          const withinNearWindow = (unique.length - 1 - j) <= 2 && Math.abs((curr.startSec || 0) - (prev.endSec || prev.startSec || 0)) <= 90;
+          if (mergeAnimations && withinNearWindow && rel.headerSameRatio >= 0.90) {
             if (rel.relation === 'subset') {
-              // Earlier slide is ALREADY the complete version of `curr` -> drop incomplete `curr`
               prev.mergedSteps = (prev.mergedSteps || 1) + 1;
               mergedCount++;
               handled = true;
               break;
             }
             if (rel.relation === 'superset') {
-              // `curr` is the COMPLETE version of earlier incomplete slide `prev` -> upgrade `prev` in place!
               applyReplace(prev, curr, true);
               mergedCount++;
               handled = true;
@@ -1527,6 +1520,7 @@
       slides = runAdjacentPass(unique);
     }
 
+    slides.sort((a, b) => (a.startSec || 0) - (b.startSec || 0) || (a.captureSec || 0) - (b.captureSec || 0));
     return { slides, mergedCount, duplicateCount };
   }
 
@@ -2056,8 +2050,8 @@
     concurrency = 8,
     classroomMode = false,
     threshold = classroomMode ? 0.14 : 0.032,
-    coarseStepSec = 10,
-    maxAdaptiveStepSec = 18,
+    coarseStepSec = 8,
+    maxAdaptiveStepSec = 12,
     mergeAnimations = true,
     globalDedup = true,
     skipBlankFrames = true,
