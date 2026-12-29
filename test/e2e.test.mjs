@@ -22,7 +22,7 @@ console.log('1. Validating MV3 manifest & bundled offline OCR runtime...');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension/manifest.json'), 'utf8'));
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.name, 'xjtu-syxt-ppt 助手');
-assert.equal(manifest.version, '1.2.0');
+assert.equal(manifest.version, '1.2.1');
 assert.ok(manifest.permissions.includes('offscreen'));
 assert.ok(!manifest.content_scripts[0].js.includes('lib/mp4-webcodecs.js'), 'I-frame-only decoder must not be in content_scripts');
 assert.ok(manifest.content_security_policy.extension_pages.includes('wasm-unsafe-eval'));
@@ -274,5 +274,50 @@ for (const rel of ['installer/install.ps1', 'installer/xjtu-syxt-ppt-install.bat
   assert.ok(!/'https:\/\/[^']+'\s*\+\s*\$zipUrl\s*,/.test(txt), `${rel} must not use + before , inside PowerShell array`);
   assert.ok(txt.includes('chrome://extensions') && txt.includes('edge://extensions'), `${rel} must include Chrome & Edge instructions`);
 }
+
+// 6c. v1.2.1 Translation-invariant shifted-slide deduplication (PPT push/slide transition, PDF slight scroll, window nudge)
+const shiftGray = (src, dx, dy, bg = 250) => {
+  const out = new Uint8Array(160 * 90).fill(bg);
+  for (let y = 0; y < 90; y++) {
+    const ny = y + dy;
+    if (ny < 0 || ny >= 90) continue;
+    for (let x = 0; x < 160; x++) {
+      const nx = x + dx;
+      if (nx < 0 || nx >= 160) continue;
+      out[ny * 160 + nx] = src[y * 160 + x];
+    }
+  }
+  return out;
+};
+const richSlide = new Uint8Array(160 * 90).fill(250);
+for (let y = 16; y < 24; y++) for (let x = 22; x < 126; x++) richSlide[y * 160 + x] = ((x + y) % 2 === 0) ? 24 : 246;
+for (let y = 32; y < 44; y++) for (let x = 28; x < 118; x++) richSlide[y * 160 + x] = ((x * 2 + y) % 3 === 0) ? 30 : 244;
+for (let y = 52; y < 68; y++) for (let x = 34; x < 130; x++) richSlide[y * 160 + x] = ((x + y * 2) % 3 === 0) ? 20 : 245;
+
+// Horizontal shift (+9px = ~108px in 1080p push transition)
+const hShifted = shiftGray(richSlide, 9, 0);
+const hRel = SlideEngine.compareShiftedSlide(richSlide, hShifted, { shortInterval: true });
+assert.equal(hRel.relation, 'duplicate');
+assert.equal(hRel.dx, 9);
+assert.equal(hRel.dy, 0);
+
+// Vertical shift (-6px = ~72px in 1080p PDF slight scroll)
+const vShifted = shiftGray(richSlide, 0, -6);
+const vRel = SlideEngine.compareShiftedSlide(richSlide, vShifted, { shortInterval: true });
+assert.equal(vRel.relation, 'duplicate');
+assert.equal(vRel.dx, 0);
+assert.equal(vRel.dy, -6);
+
+// Diagonal shift (+4, +5) inside short-interval consolidation -> keeps ONLY the later settled frame!
+const dShifted = shiftGray(richSlide, 4, 5);
+const shiftCons = SlideEngine.consolidateAnimationSlides([
+  { startSec: 120, endSec: 122.5, captureSec: 121.5, gray: dShifted, jpgDataUrl: 'MOVING_SHIFTED' },
+  { startSec: 122.5, endSec: 185, captureSec: 182, gray: richSlide, jpgDataUrl: 'SETTLED_FINAL' },
+], { mergeAnimations: true, globalDedup: true });
+assert.equal(shiftCons.slides.length, 1, 'Shifted short-interval duplicate must collapse into 1 settled slide');
+assert.equal(shiftCons.slides[0].jpgDataUrl, 'SETTLED_FINAL');
+
+// Distinct slides with shared template must NEVER falsely match under shift search!
+assert.equal(SlideEngine.compareShiftedSlide(tpl1, tpl2, { shortInterval: true }).relation, 'different');
 
 console.log('\nALL_XJTU_SYXT_PPT_TESTS_PASSED=TRUE');
