@@ -1,0 +1,14 @@
+{
+  "name": "xjtu-syxt-ppt",
+  "version": "1.0.0",
+  "description": "xjtu-syxt-ppt 助手 — 面向西安交通大学思源学堂 / 资源管理平台（rms-v5.xjtu.edu.cn）的极速无水印 PPT 提取与 A4 笔记讲义生成扩展",
+  "private": false,
+  "license": "MIT",
+  "scripts": {
+    "test": "node test/e2e.test.mjs",
+    "pack": "node scripts/pack-release.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
