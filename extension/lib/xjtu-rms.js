@@ -474,8 +474,8 @@
       v.muted = true;
       v.playsInline = true;
       v.preload = 'metadata';
-      // Keep tiny hidden DOM mount so Chromium compositor reliably fires requestVideoFrameCallback
-      v.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:16px;height:9px;opacity:0.001;pointer-events:none;';
+      // Keep tiny 2x2px transparent video INSIDE viewport so Chromium compositor ALWAYS fires requestVideoFrameCallback immediately (never throttled offscreen!)
+      v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;z-index:-1;';
       if (document.documentElement) document.documentElement.appendChild(v);
       v.src = streamUrl;
       try {
@@ -546,20 +546,24 @@
           else resolve();
         };
 
-        const maybeDone = () => {
-          if (seekedDone && frameCommitted && v.readyState >= 2) finish();
-        };
-
-        // Compositor-verified frame commit via requestVideoFrameCallback (eliminates stale GPU frames!)
-        if (typeof v.requestVideoFrameCallback === 'function') {
+        const armRvfc = () => {
+          if (settled || typeof v.requestVideoFrameCallback !== 'function') return;
           try {
-            rvfcId = v.requestVideoFrameCallback(() => {
+            rvfcId = v.requestVideoFrameCallback((_now, meta) => {
               rvfcId = null;
-              frameCommitted = true;
-              maybeDone();
+              if (settled) return;
+              const mt = meta && typeof meta.mediaTime === 'number' ? meta.mediaTime : v.currentTime;
+              // Only accept the compositor frame once mediaTime matches target (eliminates stale GPU frames & out-of-order captures!)
+              if (Math.abs(mt - clamped) <= 0.75 || (seekedDone && Math.abs(v.currentTime - clamped) <= 0.75)) {
+                frameCommitted = true;
+                if (seekedDone && v.readyState >= 2) finish();
+              } else {
+                armRvfc();
+              }
             });
           } catch {}
-        }
+        };
+        armRvfc();
 
         const onSeeked = () => {
           seekedDone = true;
@@ -567,7 +571,8 @@
             finish();
             return;
           }
-          // Wait for rVFC or fall back after 140ms + double rAF (handles same-GOP seeks where rVFC may not fire)
+          // Re-arm rVFC after seeked in case an earlier callback fired with the old frame
+          if (rvfcId === null) armRvfc();
           const waitReady = () => {
             if (settled) return;
             requestAnimationFrame(() => {
@@ -575,13 +580,13 @@
             });
           };
           if (v.readyState >= 2) {
-            postSeekTimer = setTimeout(waitReady, typeof v.requestVideoFrameCallback === 'function' ? 35 : 16);
+            postSeekTimer = setTimeout(waitReady, typeof v.requestVideoFrameCallback === 'function' ? 120 : 24);
           } else {
             v.addEventListener('canplay', () => {
               if (frameCommitted) finish();
-              else postSeekTimer = setTimeout(waitReady, 35);
+              else postSeekTimer = setTimeout(waitReady, 120);
             }, { once: true });
-            postSeekTimer = setTimeout(waitReady, 160);
+            postSeekTimer = setTimeout(waitReady, 220);
           }
         };
         const onErr = () => finish(new Error('视频解码出错'));
@@ -1538,22 +1543,9 @@
     let recaptureHelper = null;
 
     if (canParallel) {
-      // Try hardware WebCodecs MP4 `stss` keyframe direct decoding first (5x-10x faster, skips all P/B frames!)
-      let mp4Index = null;
-      const Mp4Fast = global.LectureMp4WebCodecs;
-      if (Mp4Fast && typeof Mp4Fast.loadRemoteMp4KeyframeIndex === 'function') {
-        try {
-          mp4Index = await Mp4Fast.loadRemoteMp4KeyframeIndex(streamUrl);
-        } catch {
-          mp4Index = null;
-        }
-      }
-
       let firstWorker = null;
       let usedFirst = false;
-      if (mp4Index && mp4Index.durationSec > 5) {
-        totalDuration = mp4Index.durationSec;
-      } else if (!totalDuration) {
+      if (!totalDuration) {
         firstWorker = await createStreamSeeker(streamUrl, fallbackVideo, { maxWidth: 1920, jpegQuality: 0.90 });
         totalDuration = firstWorker.duration || 3600;
       }
@@ -1566,16 +1558,13 @@
         endSec,
         concurrency: concurrency || 8,
         createWorker: async () => {
-          if (mp4Index && Mp4Fast) {
-            return Mp4Fast.createWebCodecsKeyframeWorker(streamUrl, mp4Index, { maxWidth: 1920, jpegQuality: 0.90 });
-          }
           if (firstWorker && !usedFirst) { usedFirst = true; return firstWorker; }
           return await createStreamSeeker(streamUrl, null, { maxWidth: 1920, jpegQuality: 0.90 });
         },
         classroomMode,
         threshold: classroomMode ? 0.14 : 0.032,
-        coarseStepSec: stepSec || 10,
-        maxAdaptiveStepSec: maxAdaptiveStepSec || Math.min(20, Math.round((stepSec || 10) * 1.8)),
+        coarseStepSec: stepSec || 8,
+        maxAdaptiveStepSec: maxAdaptiveStepSec || Math.min(14, Math.round((stepSec || 8) * 1.5)),
         mergeAnimations: Boolean(mergeAnimations) && !classroomMode,
         globalDedup: Boolean(globalDedup),
         skipBlankFrames: Boolean(skipBlankFrames),
@@ -1589,8 +1578,7 @@
           if (onSlidePreview && slide && slide.jpgDataUrl) onSlidePreview(slide.jpgDataUrl, count);
         },
         onProgress: (pct, count, seeks, workers, phase, totalUnique) => {
-          const engLabel = mp4Index ? `${workers}路WebCodecs关键帧` : `${workers}路并发`;
-          if (onProgress) onProgress(pct, count, seeks, engLabel, Math.max(0.1, (performance.now() - t0) / 1000), endSec - startSec, phase, totalUnique);
+          if (onProgress) onProgress(pct, count, seeks, `${workers}路帧同步并发`, Math.max(0.1, (performance.now() - t0) / 1000), endSec - startSec, phase, totalUnique);
         },
       });
     } else {
@@ -1806,9 +1794,9 @@
             <div>
               <label style="display:block;font-size:11px;color:#94a3b8;margin-bottom:3px;">扫描模式（8路并发防漏）</label>
               <select id="l2p-opt-step" style="width:100%;padding:6px 8px;border-radius:8px;background:#0b1120;color:#f8fafc;border:1px solid #334155;font-size:12px;">
-                <option value="10|8|18" selected>8路极速防漏 (10–18s · 推荐)</option>
-                <option value="6|8|12">8路超密精扫 (6–12s · 零漏页)</option>
-                <option value="15|8|24">8路极速概览 (15–24s · 最快)</option>
+                <option value="8|8|12" selected>8路精准极速 (8–12s · 推荐)</option>
+                <option value="5|8|8">8路超密精扫 (5–8s · 零漏页)</option>
+                <option value="12|8|18">8路快速概览 (12–18s · 最快)</option>
               </select>
             </div>
           </div>
