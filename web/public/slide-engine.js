@@ -1004,13 +1004,24 @@
         if (!b || b.autoFiltered) continue;
         const isAdjacent = (j === i + 1);
         let isSuspect = false;
-        if (a.hiResSig && b.hiResSig) {
+        if (isAdjacent) {
+          const dt = Math.abs((b.captureSec ?? b.startSec ?? 0) - (a.captureSec ?? a.startSec ?? 0));
+          const aDur = Math.max(0, (a.endSec || 0) - (a.startSec || 0));
+          if (dt <= 12 || aDur <= 5) isSuspect = true;
+        }
+        if (!isSuspect && a.hiResSig && b.hiResSig) {
           const er = compareHighResEdges(a.hiResSig, b.hiResSig);
           if (er.relation !== 'different') isSuspect = true;
           else if (isAdjacent && (er.headerSym >= 0.72 || Math.max(er.bodyRecallAB, er.bodyRecallBA) >= 0.34)) isSuspect = true;
-        } else if (a.gray && b.gray) {
+        } else if (!isSuspect && a.gray && b.gray) {
           const pr = analyzeSlideRelation(a.gray, b.gray);
           if (pr.relation !== 'different' || (isAdjacent && pr.headerSameRatio >= 0.84) || pr.headerSameRatio >= 0.90) {
+            isSuspect = true;
+          }
+        }
+        if (!isSuspect && isAdjacent && a.gray && b.gray) {
+          const sh = compareShiftedSlide(a.gray, b.gray, { shortInterval: true });
+          if (sh.relation !== 'different' || Math.max(sh.edgeRecallAB, sh.edgeRecallBA) >= 0.62) {
             isSuspect = true;
           }
         }
@@ -1153,6 +1164,13 @@
         } else if (isAdj && pxRel.headerSameRatio >= 0.90 && rgbInfo && rgbInfo.changedPct < 14 && (a.edgeCount || 0) > (b.edgeCount || 0) * 1.12) {
           reason = '同标题且前页内容更完整（疑似回翻半页）';
           recommended = 'keep-before';
+        } else if (isAdj && a.gray && b.gray) {
+          const sh = compareShiftedSlide(a.gray, b.gray, { ignoreRect, shortInterval: true });
+          if (sh.relation === 'duplicate' || (Math.min(sh.edgeRecallAB, sh.edgeRecallBA) >= 0.74 && sh.overlapFrac >= 0.60)) {
+            reason = `疑似页面微移/换页过渡重复（偏移 ${sh.dx},${sh.dy}）`;
+            recommended = 'keep-after';
+            similarityPct = Math.round(Math.min(sh.edgeRecallAB, sh.edgeRecallBA) * 1000) / 10;
+          }
         }
 
         if (reason) {
@@ -1377,6 +1395,222 @@
   }
 
   /**
+   * Translation-Invariant Shifted-Slide Deduplication:
+   * Detects when two slides have identical content shifted by (dx, dy) pixels (e.g., PPT Push/Slide
+   * transition frame, PDF slight scroll, window nudge, or toolbar pop-up).
+   * Uses 1D Sobel row/column projection cross-correlation + 2D local refinement, then verifies strictly
+   * on aligned ink/text edges (never empty white background) plus 8x8 local block consistency.
+   */
+  function compareShiftedSlide(grayA, grayB, opts) {
+    const empty = { relation: 'different', dx: 0, dy: 0, edgeRecallAB: 0, edgeRecallBA: 0, shiftedDiff: 1, overlapFrac: 0, changedBlocks: 99 };
+    if (!grayA || !grayB || grayA.length < FRAME_BYTES || grayB.length < FRAME_BYTES) return empty;
+
+    const shortInterval = Boolean(opts && opts.shortInterval);
+    const maxShiftX = (opts && opts.maxShiftX) || (shortInterval ? 22 : 16);
+    const maxShiftY = (opts && opts.maxShiftY) || (shortInterval ? 18 : 14);
+    const ig = makeIgnoreBounds(SAMPLE_W, SAMPLE_H, opts && opts.ignoreRect);
+
+    const bx0 = 4, bx1 = SAMPLE_W - 4;
+    const by0 = 6, by1 = 83;
+    const bodyPx0 = 6, bodyPx1 = SAMPLE_W - 6;
+    const bodyPy0 = 14, bodyPy1 = 82;
+
+    const buildEdgeAndProj = (gray) => {
+      const edge = new Uint8Array(FRAME_BYTES);
+      const rowProj = new Float32Array(SAMPLE_H);
+      const colProj = new Float32Array(SAMPLE_W);
+      let totalEdges = 0;
+      for (let y = by0; y < by1; y++) {
+        const row = y * SAMPLE_W;
+        for (let x = bx0; x < bx1; x++) {
+          if (ig && x >= ig.ix0 && x < ig.ix1 && y >= ig.iy0 && y < ig.iy1) continue;
+          const idx = row + x;
+          const gx = Math.abs(gray[idx + 1] - gray[idx - 1]);
+          const gy = Math.abs(gray[idx + SAMPLE_W] - gray[idx - SAMPLE_W]);
+          const g = gx + gy;
+          if (g >= 36) {
+            edge[idx] = 1;
+            totalEdges++;
+          }
+          if (y >= bodyPy0 && y < bodyPy1 && x >= bodyPx0 && x < bodyPx1) {
+            rowProj[y] += g;
+            colProj[x] += g;
+          }
+        }
+      }
+      // 3x3 dilation (+/-1px) absorbs sub-pixel resampling blur on shifted slides
+      const dil = new Uint8Array(FRAME_BYTES);
+      for (let y = by0; y < by1; y++) {
+        const row = y * SAMPLE_W;
+        for (let x = bx0; x < bx1; x++) {
+          if (!edge[row + x]) continue;
+          for (let dy = -1; dy <= 1; dy++) {
+            const nr = (y + dy) * SAMPLE_W;
+            dil[nr + x - 1] = 1;
+            dil[nr + x] = 1;
+            dil[nr + x + 1] = 1;
+          }
+        }
+      }
+      return { edge, dil, rowProj, colProj, totalEdges };
+    };
+
+    const pA = buildEdgeAndProj(grayA);
+    const pB = buildEdgeAndProj(grayB);
+    if (pA.totalEdges < 40 || pB.totalEdges < 40) return empty;
+
+    const top1DShifts = (arrA, arrB, start, end, maxD) => {
+      const scored = [];
+      for (let d = -maxD; d <= maxD; d++) {
+        const s0 = Math.max(start, start - d);
+        const s1 = Math.min(end, end - d);
+        const len = s1 - s0;
+        if (len < 16) continue;
+        let mA = 0, mB = 0;
+        for (let i = s0; i < s1; i++) { mA += arrA[i]; mB += arrB[i + d]; }
+        mA /= len; mB /= len;
+        let num = 0, dA = 0, dB = 0;
+        for (let i = s0; i < s1; i++) {
+          const va = arrA[i] - mA;
+          const vb = arrB[i + d] - mB;
+          num += va * vb;
+          dA += va * va;
+          dB += vb * vb;
+        }
+        const corr = (dA > 1 && dB > 1) ? (num / Math.sqrt(dA * dB)) : 0;
+        scored.push({ d, corr });
+      }
+      scored.sort((u, v) => v.corr - u.corr);
+      const out = [];
+      for (const s of scored) {
+        if (out.every((prev) => Math.abs(prev - s.d) >= 2)) out.push(s.d);
+        if (out.length >= 3) break;
+      }
+      if (!out.includes(0)) out.push(0);
+      return out;
+    };
+
+    const candDx = top1DShifts(pA.colProj, pB.colProj, bodyPx0, bodyPx1, maxShiftX);
+    const candDy = top1DShifts(pA.rowProj, pB.rowProj, bodyPy0, bodyPy1, maxShiftY);
+
+    const totalBodyArea = (bx1 - bx0) * (by1 - by0);
+    const evalShift = (dx, dy, fullCheck) => {
+      const ox0 = Math.max(bx0, bx0 - dx);
+      const ox1 = Math.min(bx1, bx1 - dx);
+      const oy0 = Math.max(by0, by0 - dy);
+      const oy1 = Math.min(by1, by1 - dy);
+      if (ox1 - ox0 < 40 || oy1 - oy0 < 24) return null;
+      const overlapFrac = ((ox1 - ox0) * (oy1 - oy0)) / totalBodyArea;
+
+      let eA = 0, hitAB = 0, eB = 0, hitBA = 0;
+      let sumA = 0, sumB = 0, pxCnt = 0;
+      for (let y = oy0; y < oy1; y++) {
+        const rA = y * SAMPLE_W;
+        const rB = (y + dy) * SAMPLE_W;
+        for (let x = ox0; x < ox1; x++) {
+          if (ig && x >= ig.ix0 && x < ig.ix1 && y >= ig.iy0 && y < ig.iy1) continue;
+          const iA = rA + x;
+          const iB = rB + x + dx;
+          if (pA.edge[iA]) { eA++; if (pB.dil[iB]) hitAB++; }
+          if (pB.edge[iB]) { eB++; if (pA.dil[iA]) hitBA++; }
+          if (fullCheck) {
+            sumA += grayA[iA];
+            sumB += grayB[iB];
+            pxCnt++;
+          }
+        }
+      }
+      if (eA < 30 || eB < 30) return null;
+      const edgeRecallAB = hitAB / eA;
+      const edgeRecallBA = hitBA / eB;
+      const score = (edgeRecallAB + edgeRecallBA) * 0.5;
+      if (!fullCheck) return { dx, dy, eA, eB, edgeRecallAB, edgeRecallBA, overlapFrac, score };
+
+      const drift = pxCnt > 0 ? (sumB - sumA) / pxCnt : 0;
+      let absSum = 0;
+      for (let y = oy0; y < oy1; y++) {
+        const rA = y * SAMPLE_W;
+        const rB = (y + dy) * SAMPLE_W;
+        for (let x = ox0; x < ox1; x++) {
+          if (ig && x >= ig.ix0 && x < ig.ix1 && y >= ig.iy0 && y < ig.iy1) continue;
+          absSum += Math.abs((grayB[rB + x + dx] - drift) - grayA[rA + x]);
+        }
+      }
+      const shiftedDiff = pxCnt > 0 ? (absSum / (pxCnt * 255)) : 1;
+
+      let changedBlocks = 0;
+      for (let y = oy0; y + 8 <= oy1; y += 8) {
+        for (let x = ox0; x + 8 <= ox1; x += 8) {
+          let bSum = 0, bCh = 0, bCnt = 0;
+          for (let yy = y; yy < y + 8; yy++) {
+            const rA = yy * SAMPLE_W;
+            const rB = (yy + dy) * SAMPLE_W;
+            for (let xx = x; xx < x + 8; xx++) {
+              if (ig && xx >= ig.ix0 && xx < ig.ix1 && yy >= ig.iy0 && yy < ig.iy1) continue;
+              const d = Math.abs((grayB[rB + xx + dx] - drift) - grayA[rA + xx]);
+              bSum += d;
+              if (d >= 24) bCh++;
+              bCnt++;
+            }
+          }
+          if (bCnt >= 24 && (bSum / bCnt) > 18 && bCh >= 10) changedBlocks++;
+        }
+      }
+
+      return { dx, dy, eA, eB, edgeRecallAB, edgeRecallBA, overlapFrac, shiftedDiff, changedBlocks, score };
+    };
+
+    let best = null;
+    for (const dx of candDx) {
+      for (const dy of candDy) {
+        const r = evalShift(dx, dy, false);
+        if (r && (!best || r.score > best.score)) best = r;
+      }
+    }
+    if (!best) return empty;
+
+    // 2D +/-1px local refinement around best coarse shift
+    const baseDx = best.dx, baseDy = best.dy;
+    for (let ddx = -1; ddx <= 1; ddx++) {
+      for (let ddy = -1; ddy <= 1; ddy++) {
+        if (ddx === 0 && ddy === 0) continue;
+        const nx = baseDx + ddx, ny = baseDy + ddy;
+        if (Math.abs(nx) > maxShiftX || Math.abs(ny) > maxShiftY) continue;
+        const r = evalShift(nx, ny, false);
+        if (r && r.score > best.score) best = r;
+      }
+    }
+
+    const fin = evalShift(best.dx, best.dy, true);
+    if (!fin) return empty;
+
+    const isShifted = (Math.abs(fin.dx) + Math.abs(fin.dy)) >= 1;
+    if (isShifted) {
+      const minOverlap = shortInterval ? 0.58 : 0.68;
+      const maxChBlocks = shortInterval ? 3 : 2;
+      // 1. Exact shifted duplicate (PPT push/slide transition, PDF scroll, window nudge)
+      if (fin.overlapFrac >= minOverlap && fin.edgeRecallAB >= 0.87 && fin.edgeRecallBA >= 0.87 && fin.shiftedDiff <= 0.028 && fin.changedBlocks <= maxChBlocks) {
+        return { relation: 'duplicate', ...fin };
+      }
+      // 1b. Mid-slide Push/Wipe transition (very short interval, >=55% slide visible & >=91% ink strokes align!)
+      if (shortInterval && fin.overlapFrac >= 0.55 && fin.edgeRecallAB >= 0.91 && fin.edgeRecallBA >= 0.91 && fin.shiftedDiff <= 0.032 && fin.changedBlocks <= 3) {
+        return { relation: 'duplicate', ...fin };
+      }
+      // 2. Small-shift animation superset / subset (e.g. slight 1-6px WPS/PDF redraw jitter during bullet reveal)
+      if (Math.abs(fin.dx) <= 6 && Math.abs(fin.dy) <= 6 && fin.overlapFrac >= 0.78) {
+        if (fin.edgeRecallAB >= 0.88 && fin.edgeRecallBA <= fin.edgeRecallAB - 0.08 && fin.eB >= fin.eA + 35) {
+          return { relation: 'superset', ...fin };
+        }
+        if (fin.edgeRecallBA >= 0.88 && fin.edgeRecallAB <= fin.edgeRecallBA - 0.08 && fin.eA >= fin.eB + 35) {
+          return { relation: 'subset', ...fin };
+        }
+      }
+    }
+
+    return { relation: 'different', ...fin };
+  }
+
+  /**
    * Consolidates multi-step PPT reveal animations across candidate slides:
    * keeps ONLY the final, most complete static slide of each animated sequence while
    * preserving the full [firstStep.startSec, finalStep.endSec] time range.
@@ -1409,7 +1643,7 @@
       if (src.pngDataUrl) target.pngDataUrl = src.pngDataUrl;
     };
 
-    const resolveSlidePair = (prev, curr) => {
+    const resolveSlidePair = (prev, curr, isAdjacent) => {
       const pxRel = analyzeSlideRelation(prev.gray, curr.gray);
 
       let rgbSimilar = false;
@@ -1430,13 +1664,27 @@
         if (edgeRel.relation === 'subset' || pxRel.relation === 'subset') {
           return { relation: 'subset', headerSameRatio: hAll };
         }
-        return { relation: 'different', headerSameRatio: hAll };
+      } else {
+        if (rgbSimilar || pxRel.relation === 'duplicate') {
+          return { relation: 'duplicate', headerSameRatio: Math.max(pxRel.headerSameRatio, 0.94) };
+        }
+        if (pxRel.relation === 'superset' || pxRel.relation === 'subset') {
+          return pxRel;
+        }
       }
 
-      if (rgbSimilar || pxRel.relation === 'duplicate') {
-        return { relation: 'duplicate', headerSameRatio: Math.max(pxRel.headerSameRatio, 0.94) };
+      // Translation-invariant fallback: catches identical slides shifted by (dx, dy) during page transition / PDF scroll / window nudge
+      const prevDur = Math.max(0, (prev.endSec || 0) - (prev.startSec || 0));
+      const dt = Math.abs((curr.captureSec ?? curr.startSec ?? 0) - (prev.captureSec ?? prev.endSec ?? 0));
+      const shortInterval = Boolean(isAdjacent && (prevDur <= 5.0 || dt <= 10.0));
+      const sh = compareShiftedSlide(prev.gray, curr.gray, { ignoreRect, shortInterval });
+      if (sh.relation === 'duplicate') {
+        return { relation: 'duplicate', headerSameRatio: 0.95, shifted: true, dx: sh.dx, dy: sh.dy };
       }
-      return pxRel;
+      if (isAdjacent && (sh.relation === 'superset' || sh.relation === 'subset')) {
+        return { relation: sh.relation, headerSameRatio: 0.92, shifted: true, dx: sh.dx, dy: sh.dy };
+      }
+      return { relation: 'different', headerSameRatio: pxRel.headerSameRatio };
     };
 
     let mergedCount = 0;
@@ -1461,9 +1709,9 @@
           }
           continue;
         }
-        const rel = resolveSlidePair(prev, curr);
+        const rel = resolveSlidePair(prev, curr, true);
         if (rel.relation === 'duplicate' || frameDiffScore(prev.gray, curr.gray, false) < threshold * 0.50) {
-          // Essentially identical slide (cursor/hover/boundary overlap) -> keep later settled frame
+          // Essentially identical slide (cursor/hover/boundary overlap/shifted transition) -> keep later settled frame
           applyReplace(prev, curr, false);
           duplicateCount++;
         } else if (mergeAnimations && rel.relation === 'superset') {
@@ -1492,7 +1740,7 @@
         let handled = false;
         for (let j = unique.length - 1; j >= 0; j--) {
           const prev = unique[j];
-          const rel = resolveSlidePair(prev, curr);
+          const rel = resolveSlidePair(prev, curr, false);
           if (globalDedup && rel.relation === 'duplicate') {
             duplicateCount++;
             handled = true;
@@ -2440,6 +2688,7 @@
     computePHash64,
     pHashHamming,
     computeBodySSIM,
+    compareShiftedSlide,
     normalizeOcrBlock,
     compareOcrSlideTexts,
     findOcrSuspectIndices,
