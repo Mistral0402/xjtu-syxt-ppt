@@ -1176,6 +1176,198 @@
     return { similarPairs, denseBursts, lowChangeIndices };
   }
 
+  // --- SOTA Perceptual Hash (64-bit 2D-DCT pHash) + Structural Similarity (SSIM) + Active-Tile Containment ---
+  const DCT_COS = (() => {
+    const t = Array.from({ length: 8 }, () => new Float32Array(32));
+    for (let u = 0; u < 8; u++) {
+      for (let x = 0; x < 32; x++) {
+        t[u][x] = Math.cos(((2 * x + 1) * u * Math.PI) / 64);
+      }
+    }
+    return t;
+  })();
+
+  function computePHash64(gray) {
+    if (!gray || gray.length < FRAME_BYTES) return [0, 0];
+    // Downsample active slide area (y in [0..82], x in [4..156]) to 32x32
+    const small = new Float32Array(32 * 32);
+    const xStart = 4, xSpan = SAMPLE_W - 8;
+    const ySpan = 82;
+    for (let sy = 0; sy < 32; sy++) {
+      const y0 = Math.floor((sy * ySpan) / 32);
+      const y1 = Math.max(y0 + 1, Math.floor(((sy + 1) * ySpan) / 32));
+      for (let sx = 0; sx < 32; sx++) {
+        const x0 = xStart + Math.floor((sx * xSpan) / 32);
+        const x1 = xStart + Math.max(Math.floor((sx * xSpan) / 32) + 1, Math.floor(((sx + 1) * xSpan) / 32));
+        let sum = 0, cnt = 0;
+        for (let y = y0; y < y1; y++) {
+          const row = y * SAMPLE_W;
+          for (let x = x0; x < x1; x++) { sum += gray[row + x]; cnt++; }
+        }
+        small[sy * 32 + sx] = sum / Math.max(1, cnt);
+      }
+    }
+
+    // Separable 2D-DCT (only top-left 8x8 low-frequency coefficients)
+    const tmp = new Float32Array(32 * 8);
+    for (let y = 0; y < 32; y++) {
+      const row = y * 32;
+      for (let u = 0; u < 8; u++) {
+        let s = 0;
+        const cu = DCT_COS[u];
+        for (let x = 0; x < 32; x++) s += small[row + x] * cu[x];
+        tmp[y * 8 + u] = s;
+      }
+    }
+    const coeffs = new Float32Array(64);
+    for (let v = 0; v < 8; v++) {
+      const cv = DCT_COS[v];
+      for (let u = 0; u < 8; u++) {
+        let s = 0;
+        for (let y = 0; y < 32; y++) s += tmp[y * 8 + u] * cv[y];
+        coeffs[v * 8 + u] = s;
+      }
+    }
+
+    // Median of the 63 AC coefficients (skip DC at index 0)
+    const ac = Array.from(coeffs.subarray(1)).sort((a, b) => a - b);
+    const med = ac[31];
+    let hi = 0, lo = 0;
+    for (let i = 1; i < 64; i++) {
+      if (coeffs[i] > med) {
+        if (i < 32) hi |= (1 << i);
+        else lo |= (1 << (i - 32));
+      }
+    }
+    return [hi >>> 0, lo >>> 0];
+  }
+
+  function popcount32(x) {
+    x = x - ((x >>> 1) & 0x55555555);
+    x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
+    return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+  }
+
+  function pHashHamming(hA, hB) {
+    if (!hA || !hB) return 64;
+    return popcount32((hA[0] ^ hB[0]) >>> 0) + popcount32((hA[1] ^ hB[1]) >>> 0);
+  }
+
+  /**
+   * Computes Wang-Bovik SSIM on 8x8 tiles across header & body plus Active-Tile Content Containment:
+   * detects BOTH structural duplicates (SSIM >= 0.935) AND partial->complete multi-step animations
+   * even under H.264 compression jitter, dimmed bullets, or partial callout overlays!
+   */
+  function computeBodySSIM(grayA, grayB, ignoreRect) {
+    if (!grayA || !grayB || grayA.length < FRAME_BYTES || grayB.length < FRAME_BYTES) {
+      return { relation: 'different', headerSSIM: 0, meanSSIM: 0, keptTileSSIM_AB: 0, keptTileSSIM_BA: 0, activeA: 0, activeB: 0 };
+    }
+    const C1 = 6.5025;
+    const C2 = 58.5225;
+    const ig = makeIgnoreBounds(SAMPLE_W, SAMPLE_H, ignoreRect);
+
+    const tileStats = (x0, y0, tw, th) => {
+      let sA = 0, sB = 0, cnt = 0;
+      for (let y = y0; y < y0 + th; y++) {
+        const row = y * SAMPLE_W;
+        for (let x = x0; x < x0 + tw; x++) {
+          if (ig && x >= ig.ix0 && x < ig.ix1 && y >= ig.iy0 && y < ig.iy1) continue;
+          sA += grayA[row + x];
+          sB += grayB[row + x];
+          cnt++;
+        }
+      }
+      if (cnt < 8) return null;
+      const mA = sA / cnt, mB = sB / cnt;
+      let vA = 0, vB = 0, cov = 0;
+      for (let y = y0; y < y0 + th; y++) {
+        const row = y * SAMPLE_W;
+        for (let x = x0; x < x0 + tw; x++) {
+          if (ig && x >= ig.ix0 && x < ig.ix1 && y >= ig.iy0 && y < ig.iy1) continue;
+          const dA = grayA[row + x] - mA;
+          const dB = grayB[row + x] - mB;
+          vA += dA * dA;
+          vB += dB * dB;
+          cov += dA * dB;
+        }
+      }
+      vA /= cnt;
+      vB /= cnt;
+      cov /= cnt;
+      const ssim = ((2 * mA * mB + C1) * (2 * cov + C2)) / ((mA * mA + mB * mB + C1) * (vA + vB + C2));
+      return { ssim, vA, vB };
+    };
+
+    // Header strip (y: 0..14)
+    let hSum = 0, hCnt = 0;
+    for (let x = 4; x + 12 <= SAMPLE_W - 4; x += 12) {
+      const st = tileStats(x, 1, 12, 13);
+      if (st) { hSum += st.ssim; hCnt++; }
+    }
+    const headerSSIM = hCnt > 0 ? hSum / hCnt : 1;
+
+    // Body micro-tiles (8x4 horizontal strips across y: 15..83, x: 4..156)
+    // Using 4px tile height prevents tightly-spaced PPT bullet lines from bleeding across tile boundaries!
+    let bSum = 0, bCnt = 0;
+    const simsOnA = [];
+    const simsOnB = [];
+    for (let y = 15; y + 4 <= 83; y += 4) {
+      for (let x = 4; x + 8 <= SAMPLE_W - 4; x += 8) {
+        const st = tileStats(x, y, 8, 4);
+        if (!st) continue;
+        bSum += st.ssim;
+        bCnt++;
+        if (st.vA >= 24) simsOnA.push(st.ssim);
+        if (st.vB >= 24) simsOnB.push(st.ssim);
+      }
+    }
+    const meanSSIM = bCnt > 0 ? bSum / bCnt : 1;
+
+    const trimmedMean = (arr) => {
+      if (!arr.length) return 1;
+      const sorted = arr.slice().sort((a, b) => a - b);
+      const drop = Math.min(Math.floor(sorted.length * 0.15), Math.max(0, sorted.length - 2));
+      let s = 0;
+      for (let i = drop; i < sorted.length; i++) s += sorted[i];
+      return s / Math.max(1, sorted.length - drop);
+    };
+
+    const activeA = simsOnA.length;
+    const activeB = simsOnB.length;
+    const keptTileSSIM_AB = trimmedMean(simsOnA);
+    const keptTileSSIM_BA = trimmedMean(simsOnB);
+    const highSimFracAB = activeA > 0 ? simsOnA.filter((v) => v >= 0.78).length / activeA : 1;
+    const highSimFracBA = activeB > 0 ? simsOnB.filter((v) => v >= 0.78).length / activeB : 1;
+    const maxActiveTol = Math.max(4, Math.round(Math.max(activeA, activeB) * 0.08));
+
+    // 1. Structural duplicate (handles H.264 compression, cursor, laser, subtle color/pen drift)
+    if (headerSSIM >= 0.92 && meanSSIM >= 0.935 && Math.abs(activeA - activeB) <= maxActiveTol && highSimFracAB >= 0.85 && highSimFracBA >= 0.85) {
+      return { relation: 'duplicate', headerSSIM, meanSSIM, keptTileSSIM_AB, keptTileSSIM_BA, activeA, activeB };
+    }
+
+    // 2. Active-Tile Content Containment superset (A = partial first-half, B = complete slide)
+    if (headerSSIM >= 0.88 && activeB >= activeA + 5) {
+      if (activeA === 0 && activeB >= 6) {
+        return { relation: 'superset', headerSSIM, meanSSIM, keptTileSSIM_AB, keptTileSSIM_BA, activeA, activeB };
+      }
+      if (activeA >= 1 && keptTileSSIM_AB >= 0.86 && highSimFracAB >= 0.76) {
+        return { relation: 'superset', headerSSIM, meanSSIM, keptTileSSIM_AB, keptTileSSIM_BA, activeA, activeB };
+      }
+    }
+
+    // 3. Reverse subset (A is already complete, B is incomplete back-click)
+    if (headerSSIM >= 0.88 && activeA >= activeB + 5) {
+      if (activeB === 0 && activeA >= 6) {
+        return { relation: 'subset', headerSSIM, meanSSIM, keptTileSSIM_AB, keptTileSSIM_BA, activeA, activeB };
+      }
+      if (activeB >= 1 && keptTileSSIM_BA >= 0.86 && highSimFracBA >= 0.76) {
+        return { relation: 'subset', headerSSIM, meanSSIM, keptTileSSIM_AB, keptTileSSIM_BA, activeA, activeB };
+      }
+    }
+
+    return { relation: 'different', headerSSIM, meanSSIM, keptTileSSIM_AB, keptTileSSIM_BA, activeA, activeB };
+  }
+
   /**
    * Consolidates multi-step PPT reveal animations across candidate slides:
    * keeps ONLY the final, most complete static slide of each animated sequence while
@@ -1209,29 +1401,51 @@
       if (src.pngDataUrl) target.pngDataUrl = src.pngDataUrl;
     };
 
+    const getPHash = (s) => {
+      if (!s) return null;
+      if (!s._pHash && s.gray) s._pHash = computePHash64(s.gray);
+      return s._pHash || null;
+    };
+
     const resolveSlidePair = (prev, curr) => {
       const pxRel = analyzeSlideRelation(prev.gray, curr.gray);
+      const ssimRel = computeBodySSIM(prev.gray, curr.gray, ignoreRect);
+      const phDist = pHashHamming(getPHash(prev), getPHash(curr));
+      const pHashDup = phDist <= 4 && ssimRel.headerSSIM >= 0.90 && ssimRel.meanSSIM >= 0.90 && Math.abs(ssimRel.activeA - ssimRel.activeB) <= Math.max(4, Math.round(Math.max(ssimRel.activeA, ssimRel.activeB) * 0.08));
+
       let rgbSimilar = false;
       if (prev.rgbSig && curr.rgbSig) {
-        const rgbInfo = compareRgbDriftCompensated(prev.rgbSig, curr.rgbSig, { ignoreRect, thresholdPct: 1.3 });
+        const rgbInfo = compareRgbDriftCompensated(prev.rgbSig, curr.rgbSig, { ignoreRect, thresholdPct: 1.5 });
         if (rgbInfo.isSimilar && !rgbInfo.hasLocalDetail) rgbSimilar = true;
       }
+
+      const headerAlign = Math.max(pxRel.headerSameRatio, ssimRel.headerSSIM);
+
       if (prev.hiResSig && curr.hiResSig) {
         const edgeRel = compareHighResEdges(prev.hiResSig, curr.hiResSig, ignoreRect);
-        const headerAlign = Math.max(pxRel.headerSameRatio, edgeRel.headerSym);
-        if (rgbSimilar || edgeRel.relation === 'duplicate' || pxRel.relation === 'duplicate') {
-          return { relation: 'duplicate', headerSameRatio: headerAlign };
+        const hAll = Math.max(headerAlign, edgeRel.headerSym);
+        if (rgbSimilar || pHashDup || ssimRel.relation === 'duplicate' || edgeRel.relation === 'duplicate' || pxRel.relation === 'duplicate') {
+          return { relation: 'duplicate', headerSameRatio: hAll };
         }
-        if (edgeRel.relation === 'superset' || pxRel.relation === 'superset') {
-          return { relation: 'superset', headerSameRatio: headerAlign };
+        if (ssimRel.relation === 'superset' || edgeRel.relation === 'superset' || pxRel.relation === 'superset') {
+          return { relation: 'superset', headerSameRatio: hAll };
         }
-        if (edgeRel.relation === 'subset' || pxRel.relation === 'subset') {
-          return { relation: 'subset', headerSameRatio: headerAlign };
+        if (ssimRel.relation === 'subset' || edgeRel.relation === 'subset' || pxRel.relation === 'subset') {
+          return { relation: 'subset', headerSameRatio: hAll };
         }
-        return { relation: 'different', headerSameRatio: headerAlign };
+        return { relation: 'different', headerSameRatio: hAll };
       }
-      if (rgbSimilar) return { relation: 'duplicate', headerSameRatio: Math.max(pxRel.headerSameRatio, 0.95) };
-      return pxRel;
+
+      if (rgbSimilar || pHashDup || ssimRel.relation === 'duplicate' || pxRel.relation === 'duplicate') {
+        return { relation: 'duplicate', headerSameRatio: Math.max(headerAlign, 0.94) };
+      }
+      if (ssimRel.relation === 'superset' || pxRel.relation === 'superset') {
+        return { relation: 'superset', headerSameRatio: headerAlign };
+      }
+      if (ssimRel.relation === 'subset' || pxRel.relation === 'subset') {
+        return { relation: 'subset', headerSameRatio: headerAlign };
+      }
+      return { relation: 'different', headerSameRatio: headerAlign };
     };
 
     let mergedCount = 0;
@@ -2190,6 +2404,7 @@
       for (const s of finalSlides) {
         if (s && s.hiResSig) delete s.hiResSig;
         if (s && '_ocrKey' in s) delete s._ocrKey;
+        if (s && '_pHash' in s) delete s._pHash;
       }
 
       if (onProgress) onProgress(100, finalSlides.length, totalSeeks, totalWorkers, 'done', finalSlides.length);
@@ -2228,6 +2443,9 @@
     compareRgbDriftCompensated,
     isLowChangeRgb,
     compareHighResEdges,
+    computePHash64,
+    pHashHamming,
+    computeBodySSIM,
     normalizeOcrBlock,
     compareOcrSlideTexts,
     findOcrSuspectIndices,
