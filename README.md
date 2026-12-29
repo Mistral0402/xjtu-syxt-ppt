@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
+    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.2.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
     <a href="https://mistral0402.github.io/xjtu-syxt-ppt/"><img src="https://img.shields.io/badge/产品主页-在线访问-10b981?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Homepage" /></a>
     <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Tests-6366f1?style=for-the-badge&logo=githubactions&logoColor=white" alt="CI Tests" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=for-the-badge" alt="MIT License" /></a>
@@ -77,8 +77,8 @@ irm https://raw.githubusercontent.com/Mistral0402/xjtu-syxt-ppt/main/installer/i
 | **常驻悬浮工作窗** | 登录 `rms-v5.xjtu.edu.cn` 后在页面右侧自动呈现可拖拽、可折叠的悬浮工作窗，在课程列表、课程目录与回放页间无缝衔接，后台运行时可折叠为迷你进度条。 |
 | **课程目录批量提取** | 在课程目录页自动加载全部已录制课时并按周次分组展示，支持单选、按周选择或全选多节课时，后台顺序静默完成提取。 |
 | **纯净无水印画面** | 自动优先提取教室电脑直录画面，有效避开页面水印覆层与讲台人物遮挡；同时支持按需切换至教室黑板实拍画面。 |
-| **关键帧直解高速扫描** | 优先通过浏览器硬件解码直接定位课程关键画面，跳过冗余过渡帧并配合多通道并发，常规单节课程数秒至十余秒即可完成扫描，快速翻页亦可准确捕获。 |
-| **深度去重与动画合并** | 自动过滤课前桌面与空白过渡页（支持随时找回），综合画面结构、局部内容包含度与离线文字识别，将多步渐显动画合并为完整终版并消除回翻重复。 |
+| **帧同步高速并发扫描** | 采用多通道后台并发与浏览器帧同步机制，逐帧精准定位翻页节点并杜绝旧帧与乱序，常规单节课程十余秒即可完成提取。 |
+| **精准去重与动画合并** | 自动过滤课前桌面与空白过渡页（支持随时找回），结合画面色彩漂移补偿、边缘结构与离线文字识别，将多步渐显动画合并为完整终版并避免漏页。 |
 | **可视化校对工作台** | 提供并排对比清理相似页（支持快捷键与撤销）、框选忽略干扰区域、一键离线文字深度去重、单页时间微调重截及按时间点手动补截。 |
 | **多格式复习资料导出** | 自动读取课程元数据规范命名，自由调节画质与文件体积，支持导出高清 **PPTX**、带章节目录书签的 **单页原画 PDF** 与 **A4 双页笔记讲义 PDF**，以及完整打包 **ZIP**。 |
 

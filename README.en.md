@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
+    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.2.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
     <a href="https://mistral0402.github.io/xjtu-syxt-ppt/"><img src="https://img.shields.io/badge/Homepage-Launch-10b981?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Homepage" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=for-the-badge" alt="MIT License" /></a>
   </p>
