@@ -32,10 +32,13 @@
 
   async function ensureCoreLibs() {
     if (!global.LectureExporters) {
-      await loadScriptOnce(`${BASE_URL}/browser-exporters.js?v=1.0.0`);
+      await loadScriptOnce(`${BASE_URL}/browser-exporters.js?v=1.1.0`);
     }
     if (!global.LectureSlideEngine) {
-      await loadScriptOnce(`${BASE_URL}/slide-engine.js?v=1.0.0`);
+      await loadScriptOnce(`${BASE_URL}/slide-engine.js?v=1.1.0`);
+    }
+    if (!global.LectureMp4WebCodecs) {
+      await loadScriptOnce(`${BASE_URL}/mp4-webcodecs.js?v=1.1.0`).catch(() => {});
     }
   }
 
@@ -572,13 +575,13 @@
             });
           };
           if (v.readyState >= 2) {
-            postSeekTimer = setTimeout(waitReady, typeof v.requestVideoFrameCallback === 'function' ? 140 : 16);
+            postSeekTimer = setTimeout(waitReady, typeof v.requestVideoFrameCallback === 'function' ? 35 : 16);
           } else {
             v.addEventListener('canplay', () => {
               if (frameCommitted) finish();
-              else postSeekTimer = setTimeout(waitReady, 80);
+              else postSeekTimer = setTimeout(waitReady, 35);
             }, { once: true });
-            postSeekTimer = setTimeout(waitReady, 240);
+            postSeekTimer = setTimeout(waitReady, 160);
           }
         };
         const onErr = () => finish(new Error('视频解码出错'));
@@ -1535,9 +1538,22 @@
     let recaptureHelper = null;
 
     if (canParallel) {
+      // Try hardware WebCodecs MP4 `stss` keyframe direct decoding first (5x-10x faster, skips all P/B frames!)
+      let mp4Index = null;
+      const Mp4Fast = global.LectureMp4WebCodecs;
+      if (Mp4Fast && typeof Mp4Fast.loadRemoteMp4KeyframeIndex === 'function') {
+        try {
+          mp4Index = await Mp4Fast.loadRemoteMp4KeyframeIndex(streamUrl);
+        } catch {
+          mp4Index = null;
+        }
+      }
+
       let firstWorker = null;
       let usedFirst = false;
-      if (!totalDuration) {
+      if (mp4Index && mp4Index.durationSec > 5) {
+        totalDuration = mp4Index.durationSec;
+      } else if (!totalDuration) {
         firstWorker = await createStreamSeeker(streamUrl, fallbackVideo, { maxWidth: 1920, jpegQuality: 0.90 });
         totalDuration = firstWorker.duration || 3600;
       }
@@ -1550,6 +1566,9 @@
         endSec,
         concurrency: concurrency || 8,
         createWorker: async () => {
+          if (mp4Index && Mp4Fast) {
+            return Mp4Fast.createWebCodecsKeyframeWorker(streamUrl, mp4Index, { maxWidth: 1920, jpegQuality: 0.90 });
+          }
           if (firstWorker && !usedFirst) { usedFirst = true; return firstWorker; }
           return await createStreamSeeker(streamUrl, null, { maxWidth: 1920, jpegQuality: 0.90 });
         },
@@ -1570,7 +1589,8 @@
           if (onSlidePreview && slide && slide.jpgDataUrl) onSlidePreview(slide.jpgDataUrl, count);
         },
         onProgress: (pct, count, seeks, workers, phase, totalUnique) => {
-          if (onProgress) onProgress(pct, count, seeks, `${workers}路并发`, Math.max(0.1, (performance.now() - t0) / 1000), endSec - startSec, phase, totalUnique);
+          const engLabel = mp4Index ? `${workers}路WebCodecs关键帧` : `${workers}路并发`;
+          if (onProgress) onProgress(pct, count, seeks, engLabel, Math.max(0.1, (performance.now() - t0) / 1000), endSec - startSec, phase, totalUnique);
         },
       });
     } else {
