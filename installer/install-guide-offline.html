@@ -6,53 +6,53 @@
   <title>xjtu-syxt-ppt 助手 v1.0.0 — 离线安装与使用指南</title>
   <style>
     *{box-sizing:border-box}
-    body{margin:0;background:#0b1120;color:#f8fafc;font-family:-apple-system,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif;line-height:1.65;padding:28px 18px}
-    .wrap{max-width:780px;margin:0 auto;background:#111827;border:1px solid #334155;border-radius:18px;padding:28px 30px}
-    .tag{display:inline-block;padding:3px 10px;border-radius:999px;background:rgba(14,165,233,.18);color:#38bdf8;font-size:12px;font-weight:700;margin-bottom:8px}
+    body{margin:0;background:#070c18;color:#f8fafc;font-family:-apple-system,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif;line-height:1.7;padding:30px 18px}
+    .wrap{max-width:780px;margin:0 auto;background:#0f172a;border:1px solid rgba(148,163,184,.18);border-radius:18px;padding:28px 32px}
+    .tag{display:inline-block;padding:3px 10px;border-radius:999px;background:rgba(56,189,248,.14);color:#7dd3fc;font-size:12px;font-weight:700;margin-bottom:8px}
     h1{margin:0 0 6px;font-size:24px}
     .sub{color:#94a3b8;font-size:14px;margin:0 0 22px}
-    h2{font-size:16px;color:#38bdf8;margin:22px 0 10px;border-left:3px solid #0ea5e9;padding-left:10px}
+    h2{font-size:16px;color:#7dd3fc;margin:22px 0 10px;border-left:3px solid #0ea5e9;padding-left:10px}
     .box{background:#0b1120;border:1px solid #1e293b;border-radius:12px;padding:14px 16px;margin-bottom:12px;font-size:13.5px;color:#cbd5e1}
     ol{margin:6px 0 0;padding-left:20px}
     li{margin:6px 0}
     strong{color:#f8fafc}
-    code{background:#1e293b;color:#34d399;padding:2px 6px;border-radius:5px;font-family:Consolas,monospace;font-size:12.5px}
-    .warn{background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.35);color:#fde68a;border-radius:10px;padding:10px 14px;font-size:12.5px;margin-top:10px}
+    code{background:#1e293b;color:#7dd3fc;padding:2px 6px;border-radius:5px;font-family:Consolas,monospace;font-size:12.5px}
+    .warn{background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.3);color:#fde68a;border-radius:10px;padding:10px 14px;font-size:12.5px;margin-top:10px}
     a{color:#38bdf8}
   </style>
 </head>
 <body>
   <div class="wrap">
-    <span class="tag">xjtu-syxt-ppt 助手 v1.0.0 · 西安交大思源学堂 / 资源管理平台专版</span>
-    <h1>离线安装与快速使用指南</h1>
-    <p class="sub">本压缩包已完整内嵌离线扫描引擎与中文 OCR 模型，解压后全程无需联网、无需篡改猴即可永久安装。</p>
+    <span class="tag">xjtu-syxt-ppt 助手 v1.0.0 · 离线说明文档</span>
+    <h1>安装与使用指南</h1>
+    <p class="sub">本离线包已包含完整扩展文件与离线识别模块，解压后全程无需联网即可安装使用。</p>
 
-    <h2>Windows 一键安装（推荐，30 秒完成）</h2>
+    <h2>Windows 一键安装（推荐）</h2>
     <div class="box">
       <ol>
-        <li>将本压缩包<strong>全部解压</strong>到任意文件夹（请勿在压缩包预览窗口中直接双击）；</li>
+        <li>将本压缩包<strong>全部解压</strong>到任意文件夹（请勿在压缩软件预览窗口中直接运行）；</li>
         <li>双击同目录下的 <code>双击一键安装-Windows.bat</code>；</li>
-        <li>在自动打开的浏览器扩展管理页（Chrome / Edge）开启<strong>开发者模式</strong>，并将弹出的 <code>extension</code> 文件夹<strong>直接拖进页面</strong>即可完成。</li>
+        <li>在自动打开的浏览器扩展管理页（Chrome / Edge）开启<strong>开发者模式</strong>，并将弹出的 <code>extension</code> 文件夹<strong>直接拖入页面</strong>即可完成。</li>
       </ol>
-      <div class="warn">提示：若 Windows 弹出蓝色「Windows 已保护你的电脑」提示，点击「更多信息」→「仍要运行」即可；也可跳过脚本，采用下方手动拖入方式。</div>
+      <div class="warn">提示：若 Windows 弹出安全拦截提示，点击「更多信息」→「仍要运行」即可；也可跳过脚本，直接使用下方手动加载方式。</div>
     </div>
 
-    <h2>最简零脚本安装（Windows / macOS 通用）</h2>
+    <h2>手动加载（Windows / macOS 通用）</h2>
     <div class="box">
       <ol>
-        <li>在 Chrome 地址栏打开 <code>chrome://extensions</code>（Edge 打开 <code>edge://extensions</code>）；</li>
-        <li>打开页面中的<strong>开发者模式</strong>开关；</li>
-        <li>直接将解压出的 <code>extension</code> 文件夹拖进页面（或点击「加载已解压的扩展程序」选择该目录）。</li>
+        <li>在 Chrome 地址栏输入 <code>chrome://extensions</code>（Edge 输入 <code>edge://extensions</code>）；</li>
+        <li>开启页面中的<strong>开发者模式</strong>开关；</li>
+        <li>将解压出的 <code>extension</code> 文件夹直接拖入页面，或点击「加载已解压的扩展程序」选择该目录。</li>
       </ol>
     </div>
 
-    <h2>快速使用方法</h2>
+    <h2>使用方法</h2>
     <div class="box">
       <ol>
         <li>登录 <a href="https://rms-v5.xjtu.edu.cn/my-capture-courses" target="_blank" rel="noopener">西安交通大学资源管理平台（rms-v5.xjtu.edu.cn）</a>；</li>
-        <li><strong>批量提取多节课</strong>：进入任意课程目录页，在右侧常驻悬浮窗「目录批量提取」中勾选需要提取的课时，点击「一并提取已选课时」；</li>
-        <li><strong>单节提取</strong>：进入任意单节「观看回放」页，在「当前单节提取」中点击开始（支持自定义起止时间与切换电脑路/老师路）；</li>
-        <li><strong>审核清理与导出</strong>：在预览工作台可使用「对比清理相似页」「框选忽略区」「本地 OCR 全页去重」「±3s 微调」「手动补截」，最后一键导出高清 <strong>PPTX / A4 双页笔记讲义 PDF / 压缩包 ZIP</strong>。</li>
+        <li><strong>批量提取</strong>：进入课程目录页，在右侧常驻工作窗中勾选多节已录制课时，点击「一并提取已选课时」；</li>
+        <li><strong>单节提取</strong>：进入单节回放页，按需选择画面源或自定义时间段后开始提取；</li>
+        <li><strong>校对与导出</strong>：在预览工作台中可进行并排对比清理相似页、框选忽略区、微调重截与手动补截，最后一键导出高清 <strong>PPTX / A4 双页笔记讲义 PDF / ZIP</strong>。</li>
       </ol>
     </div>
   </div>
