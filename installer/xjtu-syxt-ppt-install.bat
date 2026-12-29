@@ -74,10 +74,10 @@ if (Test-Path $subManifest) {
   $tmpZip = Join-Path $env:TEMP ('xjtu-syxt-ppt-' + [Guid]::NewGuid().ToString('N') + '.zip')
   $zipUrl = 'https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest/download/xjtu-syxt-ppt.zip'
   $sources = @(
-    'https://gh-proxy.com/' + $zipUrl,
-    'https://ghfast.top/' + $zipUrl,
-    $zipUrl,
-    'https://ghproxy.net/' + $zipUrl
+    "https://gh-proxy.com/$zipUrl",
+    "https://ghfast.top/$zipUrl",
+    "$zipUrl",
+    "https://ghproxy.net/$zipUrl"
   )
   $downloaded = $false
   foreach ($u in $sources) {
