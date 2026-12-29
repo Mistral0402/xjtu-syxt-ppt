@@ -2,13 +2,13 @@
   <img src="assets/logo.svg" alt="xjtu-syxt-ppt Logo" width="84" height="84" />
   <h1>xjtu-syxt-ppt 助手</h1>
   <p>
-    <strong>High-Speed Watermark-Free Slide Extraction &amp; A4 Handout Extension for XJTU RMS (<code>rms-v5.xjtu.edu.cn</code>)</strong><br />
-    Standalone Chrome / Edge Extension · 8× Frame-Synced Parallel Engine · Bundled Offline Chinese OCR · Native PPTX &amp; Bookmarked A4 PDF
+    <strong>Course Slide Extraction &amp; A4 Handout Extension for XJTU RMS (<code>rms-v5.xjtu.edu.cn</code>)</strong><br />
+    Standalone Chrome / Edge Extension · Local-First Offline Processing · Native PPTX &amp; Bookmarked A4 Handout PDF
   </p>
 
   <p>
     <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
-    <a href="https://mistral0402.github.io/xjtu-syxt-ppt/"><img src="https://img.shields.io/badge/Homepage%20%26%20Guide-Launch-10b981?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Homepage" /></a>
+    <a href="https://mistral0402.github.io/xjtu-syxt-ppt/"><img src="https://img.shields.io/badge/Homepage-Launch-10b981?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Homepage" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=for-the-badge" alt="MIT License" /></a>
   </p>
 
@@ -19,26 +19,29 @@
 
 ---
 
-## Quick Install (Windows PowerShell 1-Liner)
+## Overview
 
+**xjtu-syxt-ppt 助手** is a standalone Chrome / Edge browser extension built for the Xi'an Jiaotong University Resource Management System (`rms-v5.xjtu.edu.cn`). All video decoding, slide deduplication, offline text recognition, and document export execute strictly inside the local browser with zero external uploads and no dependency on third-party script managers.
+
+## Quick Install
+
+**Windows PowerShell one-line deployment:**
 ```powershell
 irm https://raw.githubusercontent.com/Mistral0402/xjtu-syxt-ppt/main/installer/install.ps1 | iex
 ```
 
-*(Campus mirror for mainland China: `irm https://gh-proxy.com/https://raw.githubusercontent.com/Mistral0402/xjtu-syxt-ppt/main/installer/install.ps1 | iex`)*
+Or download **`xjtu-syxt-ppt.zip`** from [Releases](https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest), unzip, open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and load the `extension` folder once.
 
-Or download the clean 4-item offline package **`xjtu-syxt-ppt.zip`** from [Releases v1.0.0](https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest), unzip, and load the `extension` folder once in Chrome/Edge **Developer mode** (`chrome://extensions` or `edge://extensions`). After initial registration, the extension stays permanently enabled with zero dependency on Tampermonkey.
+## Key Capabilities
 
----
+- **Persistent Floating Workbench & Batch Directory Extraction**: Automatically lists all recorded sessions grouped by week on course directory pages for sequential background extraction.
+- **Clean Watermark-Free Capture**: Automatically prioritizes the computer PPT stream while bypassing DOM watermarks, with optional switching to the classroom blackboard camera.
+- **Intelligent Deduplication & Animation Merging**: Filters pre-class desktop and blank frames, merges multi-step slide animations into final static frames using offline visual and text recognition, and provides an interactive side-by-side review cleaner with draggable ignore-region masking.
+- **Multi-Format Export**: Exports native **PPTX**, **single-page or A4 2-up note-taking handout PDF** with interactive chapter bookmarks, and **ZIP** study packs.
 
-## Key Features
+## Usage & Updates
 
-- **Persistent Docked Mini-Window & Paginated Directory Batch Extraction**: Automatically lists all recorded sessions grouped by week on `rms-v5.xjtu.edu.cn` course directory pages for sequential background multi-lecture extraction.
-- **Clean `2-*.mp4` `ENCODER` Track & Frame-Synced 8× Parallel Engine**: Prioritizes watermark-free computer HDMI streams (`2-*.mp4`) with `requestVideoFrameCallback` compositor-verified seeking, Phase 3 bidirectional stability checks, and two-sided recursive transition splitting (~8–14s per 50-min lecture).
-- **Triple-Layer Local Deduplication & Bundled Offline OCR**: Combines per-channel RGB drift-compensated comparison (with draggable Ignore Region mask), `320×180` dilated Sobel edge-map & chromatic pen separation, and bundled offline Chinese/English `Tesseract.js` v5 WASM OCR (`chi_sim` fast) in MV3 Offscreen to collapse multi-step animations while keeping distinct same-header slides intact.
-- **Interactive Review Studio & Multi-Format Export**: Includes Side-by-Side Similar Page Cleaner (with keyboard shortcuts & Undo), Ignore Region selector, `±3s` recapture, manual `MM:SS` timestamp capture, and export to **PPTX**, **single-page or A4 2-up note-taking handout PDF** (with UTF-16BE `/Outlines` bookmarks), and **ZIP** packs.
-
-## Automated Releases & Local Testing
-
-- `.github/workflows/release.yml` automatically runs tests and publishes `xjtu-syxt-ppt.zip`, `xjtu-syxt-ppt.crx`, `xjtu-syxt-ppt-install.bat`, and `SHA256SUMS.txt` on every `v*` tag push or manual `workflow_dispatch`.
-- Run `npm test` to execute the automated test suite and `npm run pack` to build release artifacts locally into `dist/`.
+1. Open `rms-v5.xjtu.edu.cn` and navigate to a course directory page (for batch extraction) or a playback page (for single-lecture extraction).
+2. Select target sessions or time ranges in the right-side docked window and start extraction.
+3. Review slides in the preview studio (side-by-side cleanup, ignore-region masking, manual recapture, or timestamp insertion) and export as PPTX, PDF, or ZIP.
+4. To update later, re-run the deployment script and click the refresh icon (↻) on the extension card.
