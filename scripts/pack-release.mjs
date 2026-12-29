@@ -24,7 +24,7 @@ const outDir = path.resolve(rootDir, process.env.OUT_DIR || 'dist');
 fs.mkdirSync(outDir, { recursive: true });
 
 // Ensure extension/lib stays synced with web/public
-for (const f of ['browser-exporters.js', 'slide-engine.js', 'mp4-webcodecs.js', 'xjtu-rms.js']) {
+for (const f of ['browser-exporters.js', 'slide-engine.js', 'xjtu-rms.js']) {
   const src = path.join(rootDir, 'web', 'public', f);
   const dst = path.join(rootDir, 'extension', 'lib', f);
   if (fs.existsSync(src)) fs.copyFileSync(src, dst);
