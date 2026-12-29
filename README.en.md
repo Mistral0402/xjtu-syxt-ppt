@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
+    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
     <a href="https://mistral0402.github.io/xjtu-syxt-ppt/"><img src="https://img.shields.io/badge/Homepage-Launch-10b981?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Homepage" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=for-the-badge" alt="MIT License" /></a>
   </p>
@@ -30,7 +30,10 @@
 irm https://raw.githubusercontent.com/Mistral0402/xjtu-syxt-ppt/main/installer/install.ps1 | iex
 ```
 
-Or download **`xjtu-syxt-ppt.zip`** from [Releases](https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest), unzip, open `chrome://extensions` or `edge://extensions`, enable **Developer mode**, and load the `extension` folder once.
+Or download **`xjtu-syxt-ppt.zip`** from [Releases](https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest) and unzip, then load the `extension` folder once in your browser:
+
+- **Google Chrome**: Open `chrome://extensions` → enable **Developer mode** (top-right) → click **Load unpacked** (or drag the `extension` folder onto the page).
+- **Microsoft Edge**: Open `edge://extensions` → enable **Developer mode** (left sidebar) → click **Load unpacked** (or drag the `extension` folder onto the page).
 
 ## Key Capabilities
 

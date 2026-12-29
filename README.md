@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.0.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
+    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.1.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
     <a href="https://mistral0402.github.io/xjtu-syxt-ppt/"><img src="https://img.shields.io/badge/产品主页-在线访问-10b981?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Homepage" /></a>
     <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Tests-6366f1?style=for-the-badge&logo=githubactions&logoColor=white" alt="CI Tests" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=for-the-badge" alt="MIT License" /></a>
@@ -32,7 +32,7 @@
 
 ### 方式一：Windows PowerShell 一键部署（推荐）
 
-打开 **Windows PowerShell**（`Win + X` →「终端 / PowerShell」），复制以下任一命令粘贴并回车，脚本将自动获取最新扩展、部署至固定目录并打开对应浏览器的扩展管理页：
+打开 **Windows PowerShell**（按 `Win + X` 选择「终端 / PowerShell」，或在开始菜单搜索 `PowerShell` 打开），复制以下任一命令粘贴并回车，脚本将自动获取最新扩展、部署至本地固定目录并打开安装引导：
 
 **国内加速通道：**
 ```powershell
@@ -50,15 +50,23 @@ irm https://raw.githubusercontent.com/Mistral0402/xjtu-syxt-ppt/main/installer/i
 - **Windows 部署脚本**：下载 [xjtu-syxt-ppt-install.bat](https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest/download/xjtu-syxt-ppt-install.bat) 双击运行。
 - **完整离线安装包（Windows / macOS 通用）**：前往 [Releases](https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest) 下载 `xjtu-syxt-ppt.zip`，解压后包含扩展文件夹、部署脚本与离线说明文档，全程无需联网即可安装。
 
-### 完成浏览器首次加载
+### 完成浏览器导入（支持 Google Chrome 与 Microsoft Edge）
 
-1. 在浏览器打开 `chrome://extensions` 或 `edge://extensions`（运行脚本时会自动打开）；
-2. 开启页面中的**开发者模式**开关；
-3. 将弹出的 `extension` 文件夹直接拖入扩展管理页（或点击「加载已解压的扩展程序」确认路径）。
+部署完成后，按您使用的浏览器完成一次导入即可（路径已自动复制到剪贴板，后续重启浏览器仍会保持启用）：
+
+#### Google Chrome
+1. 在地址栏输入 `chrome://extensions` 并回车；
+2. 开启页面**右上角**的 **「开发者模式」** 开关；
+3. 点击左上角 **「加载已解压的扩展程序」** 并选择部署好的 `extension` 文件夹（或直接将该文件夹拖入扩展管理页）。
+
+#### Microsoft Edge
+1. 在地址栏输入 `edge://extensions` 并回车；
+2. 开启页面**左侧边栏**的 **「开发人员模式」** 开关；
+3. 点击右上角 **「加载解压缩的扩展」** 并选择部署好的 `extension` 文件夹（或直接将该文件夹拖入扩展管理页）。
 
 > [!NOTE]
-> **关于首次加载的说明**
-> 受现代 Chrome 与 Edge 浏览器安全策略限制，未上架官方商店的独立扩展需在首次安装时由用户在开发者模式下手动确认加载一次。完成加载后扩展将永久保持启用，重启浏览器不会失效；后续版本更新仅需重新运行部署脚本并在扩展卡片上点击刷新按钮（↻）即可生效。
+> **关于首次加载与后续更新**
+> 受现代 Chrome 与 Edge 浏览器安全策略限制，未上架官方商店的独立扩展需在首次安装时手动确认加载一次。完成加载后扩展将永久生效；后续版本更新仅需重新运行部署命令或脚本，随后在扩展卡片上点击刷新按钮（↻）即可。
 
 ---
 
@@ -69,8 +77,8 @@ irm https://raw.githubusercontent.com/Mistral0402/xjtu-syxt-ppt/main/installer/i
 | **常驻悬浮工作窗** | 登录 `rms-v5.xjtu.edu.cn` 后在页面右侧自动呈现可拖拽、可折叠的悬浮工作窗，在课程列表、课程目录与回放页间无缝衔接，后台运行时可折叠为迷你进度条。 |
 | **课程目录批量提取** | 在课程目录页自动加载全部已录制课时并按周次分组展示，支持单选、按周选择或全选多节课时，后台顺序静默完成提取。 |
 | **纯净无水印画面** | 自动优先提取教室电脑直录画面，有效避开页面水印覆层与讲台人物遮挡；同时支持按需切换至教室黑板实拍画面。 |
-| **高速防漏扫描** | 采用多通道后台并发解析与稳定帧确认机制，常规单节课程十余秒即可完成扫描，快速翻页亦可准确捕获。 |
-| **智能去重与动画合并** | 自动过滤课前桌面与空白过渡页（支持随时找回），结合离线画面结构与文字双重识别，将多步放映动画合并为完整终版，同时保留内容独立的相邻页面。 |
+| **关键帧直解高速扫描** | 优先通过浏览器硬件解码直接定位课程关键画面，跳过冗余过渡帧并配合多通道并发，常规单节课程数秒至十余秒即可完成扫描，快速翻页亦可准确捕获。 |
+| **深度去重与动画合并** | 自动过滤课前桌面与空白过渡页（支持随时找回），综合画面结构、局部内容包含度与离线文字识别，将多步渐显动画合并为完整终版并消除回翻重复。 |
 | **可视化校对工作台** | 提供并排对比清理相似页（支持快捷键与撤销）、框选忽略干扰区域、一键离线文字深度去重、单页时间微调重截及按时间点手动补截。 |
 | **多格式复习资料导出** | 自动读取课程元数据规范命名，自由调节画质与文件体积，支持导出高清 **PPTX**、带章节目录书签的 **单页原画 PDF** 与 **A4 双页笔记讲义 PDF**，以及完整打包 **ZIP**。 |
 
