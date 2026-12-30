@@ -328,7 +328,7 @@
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8"/><path d="M12 16v4"/></svg>
         </span>
         xjtu-syxt-ppt 助手
-        <span class="brand-ver">v1.3.0</span>
+        <span class="brand-ver">v1.4.0</span>
       </a>
       <nav class="nav">
         <a href="#features">产品特性</a>
@@ -434,8 +434,8 @@
           <div class="icon-box">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
           </div>
-          <h3>课程目录大批量稳定提取</h3>
-          <p>在课程目录页按周次列出全部已录制课时，支持一次勾选数十节课时后台静默提取；大批量任务自动启用低内存与逐节保存策略，长时间运行稳定不崩溃。</p>
+          <h3>课程目录大批量自动下载与重试</h3>
+          <p>按课程先后顺序分配固定编号，支持一次勾选数十节课时自动顺序下载；若个别课时失败，支持一键重试或单独补截并自动恢复原编号。</p>
         </div>
 
         <div class="card">
@@ -541,8 +541,8 @@
           <h3>课程目录多课时批量提取</h3>
           <ul>
             <li>进入任意课程的<strong>目录页面</strong>（或在总列表页下拉选择目标课程），工作窗会自动加载全部已录制课时并按周次分组；</li>
-            <li>按需勾选单节、整周或全部课时，点击<strong>「一并提取已选课时」</strong>即可在后台依次完成抓取；</li>
-            <li>处理期间可将工作窗折叠为顶部迷你进度条，不干扰正常浏览。</li>
+            <li>按需勾选单节、整周或全部课时，点击<strong>「一并提取已选课时」</strong>即可在后台按固定序号自动顺序下载；</li>
+            <li>若个别课时因网络波动失败，可点击<strong>「重试失败课时」</strong>或单独补截，自动恢复原有编号无缝补齐。</li>
           </ul>
         </div>
 
@@ -552,7 +552,7 @@
           <ul>
             <li>打开任意一节录播课的<strong>「观看回放」</strong>页面，工作窗会自动识别当前课程信息与时长；</li>
             <li>可自由指定提取的<strong>起止时间段</strong>（跳过课前准备或课间休息），并按需切换「电脑路课件」或「老师路黑板」；</li>
-            <li>点击<strong>「开始提取当前课时」</strong>，提取完成后自动弹出预览与导出工作台。</li>
+            <li>点击<strong>「开始提取当前课时」</strong>，完成后自动带编号下载；如需精细校对，可再点击<strong>「打开预览与校对工作台」</strong>。</li>
           </ul>
         </div>
 
@@ -600,7 +600,7 @@
 
   <footer>
     <div class="container footer-inner">
-      <span>xjtu-syxt-ppt 助手 v1.3.0 · MIT License · 仅供个人课程学习与复习整理使用</span>
+      <span>xjtu-syxt-ppt 助手 v1.4.0 · MIT License · 仅供个人课程学习与复习整理使用</span>
       <span>
         <a href="https://github.com/Mistral0402/xjtu-syxt-ppt" target="_blank" rel="noopener">GitHub 仓库</a> &nbsp;·&nbsp;
         <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest" target="_blank" rel="noopener">版本发布</a> &nbsp;·&nbsp;

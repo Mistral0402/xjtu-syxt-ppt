@@ -19,6 +19,8 @@
   const AI_STORAGE_KEY = 'l2p_xjtu_ai_config_v1';
   const DOCK_STATE_KEY = 'l2p_xjtu_dock_state_v2';
   const IGNORE_RECT_KEY = 'l2p_xjtu_ignore_rect_v1';
+  const COURSE_SEQ_KEY = 'l2p_xjtu_course_seq_v1';
+  const BATCH_STATUS_KEY = 'l2p_xjtu_batch_status_v1';
 
   function loadScriptOnce(url) {
     return new Promise((resolve, reject) => {
@@ -32,13 +34,10 @@
 
   async function ensureCoreLibs() {
     if (!global.LectureExporters) {
-      await loadScriptOnce(`${BASE_URL}/browser-exporters.js?v=1.1.0`);
+      await loadScriptOnce(`${BASE_URL}/browser-exporters.js?v=1.4.0`);
     }
     if (!global.LectureSlideEngine) {
-      await loadScriptOnce(`${BASE_URL}/slide-engine.js?v=1.1.0`);
-    }
-    if (!global.LectureMp4WebCodecs) {
-      await loadScriptOnce(`${BASE_URL}/mp4-webcodecs.js?v=1.1.0`).catch(() => {});
+      await loadScriptOnce(`${BASE_URL}/slide-engine.js?v=1.4.0`);
     }
   }
 
@@ -342,6 +341,88 @@
       });
   }
 
+  /**
+   * Assigns permanent course-wide 1-based sequence numbers (01..N, or 001..N) to all recorded lectures
+   * in chronological order so retrying or individually re-extracting any lecture ALWAYS restores its
+   * exact original sequence prefix!
+   */
+  function assignCanonicalSequenceNumbers(schedules) {
+    const list = Array.isArray(schedules) ? schedules : [];
+    const recorded = list.filter((s) => s && s.hasReplay);
+    const totalRecorded = recorded.length;
+    const padWidth = totalRecorded >= 100 ? 3 : 2;
+    const seqMap = {};
+    let idx = 0;
+    for (const s of list) {
+      if (!s) continue;
+      if (s.hasReplay) {
+        idx++;
+        const seqLabel = String(idx).padStart(padWidth, '0');
+        s.seqNo = idx;
+        s.seqLabel = seqLabel;
+        if (s.scheduleId) {
+          seqMap[s.scheduleId] = {
+            seqNo: idx,
+            seqLabel,
+            total: totalRecorded,
+            shortLabel: s.shortLabel || '',
+            suggestedTitle: s.suggestedTitle || '',
+          };
+        }
+      } else {
+        s.seqNo = 0;
+        s.seqLabel = '';
+      }
+    }
+    return { schedules: list, totalRecorded, seqMap };
+  }
+
+  function formatNumberedExportName(seqLabel, title, format) {
+    const rawNum = String(seqLabel || '').trim().replace(/^#/, '');
+    const cleanNum = /^\d+$/.test(rawNum) ? (rawNum.length === 1 ? `0${rawNum}` : rawNum) : '';
+    const safeTitle = String(title || '课程PPT').replace(/[<>:"/\\|?*]/g, '_').replace(/^\s+|\s+$/g, '').slice(0, 64) || '课程PPT';
+    const hasPrefix = cleanNum && safeTitle.startsWith(`${cleanNum}_`);
+    const base = cleanNum ? (hasPrefix ? safeTitle : `${cleanNum}_${safeTitle}`) : safeTitle;
+    if (format === 'pdf') return `${base}.pdf`;
+    if (format === 'handout') return `${base}_笔记讲义.pdf`;
+    return `${base}.pptx`;
+  }
+
+  function saveCourseSeqCache(courseId, seqMap, total) {
+    if (!courseId || !seqMap) return;
+    const store = loadJsonStorage(COURSE_SEQ_KEY, {});
+    store[String(courseId)] = { total: total || 0, byId: seqMap, updatedAt: Date.now() };
+    saveJsonStorage(COURSE_SEQ_KEY, store);
+  }
+
+  function lookupCachedSeqInfo(courseId, scheduleId) {
+    if (!scheduleId) return null;
+    const store = loadJsonStorage(COURSE_SEQ_KEY, {});
+    const sid = String(scheduleId);
+    if (courseId && store[String(courseId)] && store[String(courseId)].byId && store[String(courseId)].byId[sid]) {
+      return store[String(courseId)].byId[sid];
+    }
+    for (const cid of Object.keys(store)) {
+      if (store[cid] && store[cid].byId && store[cid].byId[sid]) return store[cid].byId[sid];
+    }
+    return null;
+  }
+
+  function getCourseStatusMap(courseId) {
+    if (!courseId) return {};
+    const store = loadJsonStorage(BATCH_STATUS_KEY, {});
+    return (store[String(courseId)] && typeof store[String(courseId)] === 'object') ? store[String(courseId)] : {};
+  }
+
+  function setScheduleRunStatus(courseId, scheduleId, info) {
+    if (!courseId || !scheduleId) return;
+    const store = loadJsonStorage(BATCH_STATUS_KEY, {});
+    const cid = String(courseId);
+    if (!store[cid] || typeof store[cid] !== 'object') store[cid] = {};
+    store[cid][String(scheduleId)] = { ...info, updatedAt: Date.now() };
+    saveJsonStorage(BATCH_STATUS_KEY, store);
+  }
+
   async function fetchJsonSafe(url) {
     try {
       const res = await fetch(url, { credentials: 'include' });
@@ -384,9 +465,13 @@
       if (a.week !== b.week) return a.week - b.week;
       return String(a.startTime).localeCompare(String(b.startTime));
     });
+    const numbered = assignCanonicalSequenceNumbers(schedules);
+    saveCourseSeqCache(courseId, numbered.seqMap, numbered.totalRecorded);
     return {
-      courseName: courseName || (schedules[0] && schedules[0].courseName) || '课程目录',
-      schedules,
+      courseName: courseName || (numbered.schedules[0] && numbered.schedules[0].courseName) || '课程目录',
+      schedules: numbered.schedules,
+      seqMap: numbered.seqMap,
+      totalRecorded: numbered.totalRecorded,
     };
   }
 
@@ -1834,6 +1919,8 @@
       courses: [],
       schedules: [],
       selectedIds: new Set(),
+      failedIds: new Set(),
+      lastSingleFailed: false,
       running: false,
       stopRequested: false,
       lastResults: [],
@@ -1888,36 +1975,30 @@
             </div>
             <div id="l2p-batch-tools" style="display:none;justify-content:space-between;align-items:center;gap:6px;">
               <span id="l2p-batch-count" style="font-size:11px;color:#94a3b8;">已选 0 节</span>
-              <div style="display:flex;gap:5px;">
-                <button id="l2p-chk-all" style="padding:3px 8px;border:1px solid #334155;border-radius:6px;background:#1e293b;color:#e2e8f0;font-size:11px;cursor:pointer;">全选</button>
-                <button id="l2p-chk-none" style="padding:3px 8px;border:1px solid #334155;border-radius:6px;background:#1e293b;color:#e2e8f0;font-size:11px;cursor:pointer;">清空</button>
+              <div style="display:flex;gap:4px;">
+                <button id="l2p-chk-missing" title="快速勾选全部失败或尚未下载的课时" style="padding:3px 7px;border:1px solid rgba(245,158,11,0.45);border-radius:6px;background:rgba(245,158,11,0.12);color:#fde68a;font-size:11px;cursor:pointer;">选失败/未下</button>
+                <button id="l2p-chk-all" style="padding:3px 7px;border:1px solid #334155;border-radius:6px;background:#1e293b;color:#e2e8f0;font-size:11px;cursor:pointer;">全选</button>
+                <button id="l2p-chk-none" style="padding:3px 7px;border:1px solid #334155;border-radius:6px;background:#1e293b;color:#e2e8f0;font-size:11px;cursor:pointer;">清空</button>
               </div>
             </div>
             <div id="l2p-sched-list" style="max-height:190px;overflow-y:auto;background:#0b1120;border:1px solid #1e293b;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;"></div>
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;background:rgba(16,185,129,0.08);border:1px solid rgba(52,211,153,0.28);border-radius:8px;padding:6px 8px;font-size:11px;color:#a7f3d0;">
-              <label style="display:flex;align-items:center;gap:5px;cursor:pointer;flex:1;" title="提取完一节立即自动下载保存并释放内存，连续提取几十上百节永不崩溃">
-                <input id="l2p-opt-autosave" type="checkbox" style="accent-color:#10b981;" />
-                <span>逐节自动保存（大批量防崩）</span>
-              </label>
-              <select id="l2p-opt-autosave-fmt" style="padding:3px 6px;border-radius:6px;background:#0b1120;color:#e2e8f0;border:1px solid #334155;font-size:11px;">
-                <option value="pptx" selected>每节 PPTX</option>
-                <option value="pdf">每节 PDF</option>
-                <option value="handout">每节 A4 讲义</option>
-              </select>
-            </div>
           </div>
 
           <!-- Pane B: Single Playback Page -->
           <div id="l2p-pane-single" style="display:none;flex-direction:column;gap:8px;">
             <div id="l2p-single-info" style="font-size:12px;color:#7dd3fc;line-height:1.45;">正在检测当前播放页视频流...</div>
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr 78px;gap:6px;">
               <div>
-                <label style="display:block;font-size:11px;color:#94a3b8;margin-bottom:3px;">开始时间（跳过课前）</label>
-                <input id="l2p-s-start" type="text" value="00:00" placeholder="00:00" style="width:100%;box-sizing:border-box;padding:6px 8px;border-radius:7px;background:#0b1120;color:#f8fafc;border:1px solid #334155;font-size:12px;" />
+                <label style="display:block;font-size:11px;color:#94a3b8;margin-bottom:3px;">开始时间</label>
+                <input id="l2p-s-start" type="text" value="00:00" placeholder="00:00" style="width:100%;box-sizing:border-box;padding:6px 7px;border-radius:7px;background:#0b1120;color:#f8fafc;border:1px solid #334155;font-size:12px;" />
               </div>
               <div>
-                <label style="display:block;font-size:11px;color:#94a3b8;margin-bottom:3px;">结束时间（留空全程）</label>
-                <input id="l2p-s-end" type="text" value="" placeholder="全程" style="width:100%;box-sizing:border-box;padding:6px 8px;border-radius:7px;background:#0b1120;color:#f8fafc;border:1px solid #334155;font-size:12px;" />
+                <label style="display:block;font-size:11px;color:#94a3b8;margin-bottom:3px;">结束时间</label>
+                <input id="l2p-s-end" type="text" value="" placeholder="全程" style="width:100%;box-sizing:border-box;padding:6px 7px;border-radius:7px;background:#0b1120;color:#f8fafc;border:1px solid #334155;font-size:12px;" />
+              </div>
+              <div>
+                <label style="display:block;font-size:11px;color:#94a3b8;margin-bottom:3px;" title="自动匹配该课时在全课程中的固定序号，单独补截可直接恢复原编号">课程编号</label>
+                <input id="l2p-s-seq" type="text" value="" placeholder="自动" style="width:100%;box-sizing:border-box;padding:6px 7px;border-radius:7px;background:#0b1120;color:#7dd3fc;font-weight:700;border:1px solid #334155;font-size:12px;text-align:center;" />
               </div>
             </div>
             <div id="l2p-single-dl" style="display:none;font-size:11px;gap:8px;flex-wrap:wrap;"></div>
@@ -1942,6 +2023,15 @@
             </div>
           </div>
 
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;background:rgba(16,185,129,0.08);border:1px solid rgba(52,211,153,0.28);border-radius:8px;padding:6px 9px;font-size:11px;color:#a7f3d0;">
+            <span>提取后自动下载（保留固定编号）</span>
+            <select id="l2p-opt-autosave-fmt" style="padding:3px 7px;border-radius:6px;background:#0b1120;color:#e2e8f0;border:1px solid #334155;font-size:11px;">
+              <option value="pptx" selected>自动下载 PPTX</option>
+              <option value="pdf">自动下载 PDF</option>
+              <option value="handout">自动下载 A4 讲义</option>
+            </select>
+          </div>
+
           <div style="display:flex;flex-wrap:wrap;gap:8px 12px;font-size:11px;color:#cbd5e1;">
             <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input id="l2p-opt-desktop" type="checkbox" checked /> 过滤课前桌面/非PPT</label>
             <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input id="l2p-opt-anim" type="checkbox" checked /> 多步动画仅留终版</label>
@@ -1964,12 +2054,13 @@
             <button id="l2p-btn-stop" style="display:none;padding:10px 14px;border:none;border-radius:10px;background:#ef4444;color:#fff;font-weight:700;cursor:pointer;font-size:13px;">停止</button>
           </div>
 
-          <!-- Completed Result Quick Actions -->
+          <!-- Completed Result Quick Actions (Secondary click for Preview + One-Click Retry) -->
           <div id="l2p-result-bar" style="display:none;flex-direction:column;gap:6px;padding-top:8px;border-top:1px solid #1e293b;">
             <div id="l2p-result-summary" style="font-size:12px;color:#34d399;font-weight:600;"></div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button id="l2p-btn-open-studio" style="flex:1;padding:8px 10px;border:none;border-radius:8px;background:#0ea5e9;color:#fff;font-weight:700;font-size:12px;cursor:pointer;">打开审核与导出工作台</button>
-              <button id="l2p-btn-quick-zip" style="padding:8px 10px;border:1px solid #334155;border-radius:8px;background:#1e293b;color:#e2e8f0;font-weight:600;font-size:12px;cursor:pointer;">一键打包 ZIP</button>
+              <button id="l2p-btn-retry-failed" style="display:none;flex:1;padding:8px 10px;border:1px solid rgba(245,158,11,0.65);border-radius:8px;background:rgba(245,158,11,0.18);color:#fde68a;font-weight:700;font-size:12px;cursor:pointer;">↻ 重试失败课时</button>
+              <button id="l2p-btn-open-studio" style="flex:1;padding:8px 10px;border:none;border-radius:8px;background:#0ea5e9;color:#fff;font-weight:700;font-size:12px;cursor:pointer;">打开预览与校对工作台</button>
+              <button id="l2p-btn-quick-zip" style="padding:8px 10px;border:1px solid #334155;border-radius:8px;background:#1e293b;color:#e2e8f0;font-weight:600;font-size:12px;cursor:pointer;">打包 ZIP</button>
             </div>
           </div>
         </div>
@@ -1998,6 +2089,7 @@
     const singleInfoEl = dock.querySelector('#l2p-single-info');
     const singleStartInp = dock.querySelector('#l2p-s-start');
     const singleEndInp = dock.querySelector('#l2p-s-end');
+    const singleSeqInp = dock.querySelector('#l2p-s-seq');
     const singleDlEl = dock.querySelector('#l2p-single-dl');
     const optStream = dock.querySelector('#l2p-opt-stream');
     const optStep = dock.querySelector('#l2p-opt-step');
@@ -2005,10 +2097,7 @@
     const optAnim = dock.querySelector('#l2p-opt-anim');
     const optDedup = dock.querySelector('#l2p-opt-dedup');
     const optOcr = dock.querySelector('#l2p-opt-ocr');
-    const optAutoSave = dock.querySelector('#l2p-opt-autosave');
     const optAutoSaveFmt = dock.querySelector('#l2p-opt-autosave-fmt');
-    let autoSaveUserTouched = false;
-    if (optAutoSave) optAutoSave.onchange = () => { autoSaveUserTouched = true; };
     const progBox = dock.querySelector('#l2p-prog-box');
     const progFill = dock.querySelector('#l2p-prog-fill');
     const progText = dock.querySelector('#l2p-prog-text');
@@ -2017,6 +2106,9 @@
     const stopBtn = dock.querySelector('#l2p-btn-stop');
     const resultBar = dock.querySelector('#l2p-result-bar');
     const resultSummary = dock.querySelector('#l2p-result-summary');
+    const retryFailedBtn = dock.querySelector('#l2p-btn-retry-failed');
+    const openStudioBtn = dock.querySelector('#l2p-btn-open-studio');
+    const quickZipBtn = dock.querySelector('#l2p-btn-quick-zip');
 
     function persistDockPos() {
       const rect = dock.getBoundingClientRect();
@@ -2088,11 +2180,9 @@
 
       batchTools.style.display = 'flex';
       batchCount.textContent = `已选 ${state.selectedIds.size} / ${recorded.length} 节${unrecordedCount > 0 ? `（另有 ${unrecordedCount} 节未录制）` : ''}`;
-      if (optAutoSave && !autoSaveUserTouched) {
-        optAutoSave.checked = state.selectedIds.size >= 10;
-      }
 
       // Group by week
+      const statusMap = getCourseStatusMap(state.courseId);
       const groups = new Map();
       for (const s of recorded) {
         const wk = s.week ? `第 ${s.week} 周` : '课程回放列表';
@@ -2115,21 +2205,34 @@
 
         for (const item of items) {
           const checked = state.selectedIds.has(item.scheduleId);
+          const st = statusMap[item.scheduleId] || null;
+          const isFailed = state.failedIds.has(item.scheduleId) || (st && st.status === 'failed');
+          const isDone = !isFailed && st && st.status === 'done';
           const row = document.createElement('label');
-          row.style.cssText = `display:flex;align-items:flex-start;gap:7px;padding:6px 7px;border-radius:7px;cursor:pointer;font-size:12px;background:${checked ? 'rgba(14,165,233,0.12)' : 'transparent'};border:1px solid ${checked ? 'rgba(56,189,248,0.35)' : 'transparent'};`;
+          row.style.cssText = `display:flex;align-items:flex-start;gap:6px;padding:6px 7px;border-radius:7px;cursor:pointer;font-size:12px;background:${checked ? 'rgba(14,165,233,0.12)' : 'transparent'};border:1px solid ${isFailed ? 'rgba(239,68,68,0.45)' : (checked ? 'rgba(56,189,248,0.35)' : 'transparent')};`;
           row.innerHTML = `
             <input type="checkbox" ${checked ? 'checked' : ''} style="margin-top:2px;accent-color:#0ea5e9;" />
+            <span style="font-family:Consolas,monospace;font-size:10.5px;font-weight:700;color:#7dd3fc;background:rgba(14,165,233,0.16);padding:1px 5px;border-radius:4px;margin-top:1px;flex-shrink:0;">#${escapeHtml(item.seqLabel || '00')}</span>
             <div style="flex:1;min-width:0;">
               <div style="color:#f1f5f9;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(item.slot || item.name)}${item.dateOnly ? ` · ${escapeHtml(item.dateOnly)}` : ''}</div>
               <div style="color:#94a3b8;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml([item.startLabel ? item.startLabel.slice(11) : '', item.teacher, item.classroom].filter(Boolean).join(' · ') || item.name)}</div>
             </div>
-            <span class="l2p-row-tag" data-sid="${escapeHtml(item.scheduleId)}" style="font-size:10px;color:#64748b;white-space:nowrap;"></span>
+            <span class="l2p-row-tag" data-sid="${escapeHtml(item.scheduleId)}" style="font-size:10px;color:${isFailed ? '#f87171' : (isDone ? '#34d399' : '#64748b')};white-space:nowrap;display:inline-flex;align-items:center;gap:4px;">${isFailed ? '失败' : (isDone ? `✓ ${st.pages || ''}页` : '')}</span>
+            ${isFailed ? `<button type="button" class="l2p-row-retry" data-sid="${escapeHtml(item.scheduleId)}" style="padding:1px 6px;border:1px solid rgba(245,158,11,0.6);border-radius:5px;background:rgba(245,158,11,0.18);color:#fde68a;font-size:10px;font-weight:700;cursor:pointer;flex-shrink:0;">重试</button>` : ''}
           `;
           row.querySelector('input').onchange = (e) => {
             if (e.target.checked) state.selectedIds.add(item.scheduleId);
             else state.selectedIds.delete(item.scheduleId);
             renderScheduleChecklist();
           };
+          const retryOneBtn = row.querySelector('.l2p-row-retry');
+          if (retryOneBtn) {
+            retryOneBtn.onclick = (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (!state.running) runBatchQueue([item]);
+            };
+          }
           schedListEl.appendChild(row);
         }
       });
@@ -2145,14 +2248,24 @@
       state.courseName = dir.courseName;
       state.schedules = dir.schedules;
       state.selectedIds.clear();
+      state.failedIds.clear();
+      const statusMap = getCourseStatusMap(courseId);
       const recorded = dir.schedules.filter((s) => s.hasReplay);
-      // Pre-select current schedule if on playback page, else let user pick (or auto-select first 3 when few)
+      for (const s of recorded) {
+        if (statusMap[s.scheduleId] && statusMap[s.scheduleId].status === 'failed') {
+          state.failedIds.add(s.scheduleId);
+        }
+      }
       const route = parseXjtuRoute();
       if (route.scheduleId && recorded.some((s) => s.scheduleId === route.scheduleId)) {
         state.selectedIds.add(route.scheduleId);
       }
-      batchCourseBar.innerHTML = `当前课程：<strong>${escapeHtml(dir.courseName)}</strong>（共 ${recorded.length} 节可提取回放）`;
+      const doneCnt = recorded.filter((s) => statusMap[s.scheduleId] && statusMap[s.scheduleId].status === 'done').length;
+      const failCnt = state.failedIds.size;
+      const statsHint = (doneCnt || failCnt) ? ` · 已下 ${doneCnt}${failCnt ? ` / 失败 ${failCnt}` : ''}` : '';
+      batchCourseBar.innerHTML = `当前课程：<strong>${escapeHtml(dir.courseName)}</strong>（共 ${recorded.length} 节${statsHint}）`;
       renderScheduleChecklist();
+      updateResultBarActions();
     }
 
     async function syncContext(forceReload) {
@@ -2161,10 +2274,15 @@
       const domMeta = extractXjtuDomMeta();
       const Exporters = global.LectureExporters;
 
-      // Update Single Playback pane
+      // Update Single Playback pane & auto-fill canonical course sequence number (#01..#N)
       if (streams.encoder || streams.instructor || streams.primary) {
         const durStr = streams.duration && Exporters ? Exporters.formatTimestamp(streams.duration) : '加载中';
-        singleInfoEl.innerHTML = `<strong>${escapeHtml(domMeta.courseTitle)}</strong>${domMeta.period ? ` · ${escapeHtml(domMeta.period)}` : ''} · 时长 ${durStr}<br/><span style="color:#34d399;">✓ 电脑路直取无水印原画（离屏静默解码）</span>`;
+        const cachedSeq = lookupCachedSeqInfo(route.courseId, route.scheduleId);
+        if (singleSeqInp && cachedSeq && cachedSeq.seqLabel && !singleSeqInp.dataset.userEdited) {
+          singleSeqInp.value = cachedSeq.seqLabel;
+        }
+        const seqBadge = cachedSeq && cachedSeq.seqLabel ? ` <span style="color:#38bdf8;font-family:Consolas,monospace;">[#${escapeHtml(cachedSeq.seqLabel)}/${cachedSeq.total || '?'}]</span>` : '';
+        singleInfoEl.innerHTML = `<strong>${escapeHtml(domMeta.courseTitle)}</strong>${seqBadge}${domMeta.period ? ` · ${escapeHtml(domMeta.period)}` : ''} · 时长 ${durStr}<br/><span style="color:#34d399;">✓ 电脑路直取无水印原画（提取后自动带编号下载）</span>`;
         if (!singleEndInp.value && streams.duration && Exporters) {
           singleEndInp.value = Exporters.formatTimestamp(streams.duration);
         }
@@ -2180,11 +2298,15 @@
         singleDlEl.style.display = 'none';
       }
 
-      // Sync Batch Directory pane
+      // Sync Batch Directory pane (also populates canonical seqNo cache for single playback page!)
       if (route.courseId) {
         coursePickerWrap.style.display = 'none';
         if (forceReload || state.courseId !== route.courseId) {
           await loadCourseIntoBatch(route.courseId);
+          if (route.scheduleId && singleSeqInp && !singleSeqInp.dataset.userEdited) {
+            const freshSeq = lookupCachedSeqInfo(route.courseId, route.scheduleId);
+            if (freshSeq && freshSeq.seqLabel) singleSeqInp.value = freshSeq.seqLabel;
+          }
         }
       } else if (route.page === 'course-list' && isXjtuRmsHost()) {
         if (forceReload || !state.courses.length) {
@@ -2223,6 +2345,20 @@
       if (coursePicker.value) loadCourseIntoBatch(coursePicker.value);
     };
 
+    if (singleSeqInp) {
+      singleSeqInp.oninput = () => { singleSeqInp.dataset.userEdited = singleSeqInp.value.trim() ? '1' : ''; };
+    }
+    dock.querySelector('#l2p-chk-missing').onclick = () => {
+      const statusMap = getCourseStatusMap(state.courseId);
+      state.selectedIds.clear();
+      state.schedules.filter((s) => s.hasReplay).forEach((s) => {
+        const st = statusMap[s.scheduleId];
+        if (!st || st.status !== 'done' || state.failedIds.has(s.scheduleId)) {
+          state.selectedIds.add(s.scheduleId);
+        }
+      });
+      renderScheduleChecklist();
+    };
     dock.querySelector('#l2p-chk-all').onclick = () => {
       state.schedules.filter((s) => s.hasReplay).forEach((s) => state.selectedIds.add(s.scheduleId));
       renderScheduleChecklist();
@@ -2268,26 +2404,67 @@
       persistDockPos();
     });
 
-    function showResultActions(results, courseTitle) {
-      state.lastResults = results;
-      state.lastCourseTitle = courseTitle;
-      const totalSlides = results.reduce((acc, r) => acc + r.slides.length, 0);
-      resultSummary.textContent = `已完成 ${results.length} 节课时提取（共 ${totalSlides} 页 PPT）`;
-      resultBar.style.display = 'flex';
+    function updateResultBarActions(summaryMsg) {
+      const hasPreviewable = state.lastResults.length > 0 && state.lastResults.some((r) => r && r.slides && r.slides.some((s) => s.jpgBlob || s.jpgDataUrl));
+      const failCnt = state.failedIds.size;
+      const showSingleRetry = state.activeTab === 'single' && state.lastSingleFailed;
+
+      if (summaryMsg) resultSummary.textContent = summaryMsg;
+      if (retryFailedBtn) {
+        if (failCnt > 0) {
+          retryFailedBtn.style.display = 'inline-block';
+          retryFailedBtn.textContent = `↻ 重试失败课时 (${failCnt} 节)`;
+        } else if (showSingleRetry) {
+          retryFailedBtn.style.display = 'inline-block';
+          retryFailedBtn.textContent = '↻ 重试当前课时';
+        } else {
+          retryFailedBtn.style.display = 'none';
+        }
+      }
+      if (openStudioBtn) {
+        openStudioBtn.style.display = hasPreviewable ? 'inline-block' : 'none';
+      }
+      if (quickZipBtn) {
+        quickZipBtn.style.display = hasPreviewable ? 'inline-block' : 'none';
+      }
+      resultBar.style.display = (hasPreviewable || failCnt > 0 || showSingleRetry || Boolean(summaryMsg)) ? 'flex' : 'none';
     }
 
-    dock.querySelector('#l2p-btn-open-studio').onclick = () => {
+    function showResultActions(results, courseTitle, summaryMsg) {
+      state.lastResults = results || [];
+      state.lastCourseTitle = courseTitle || '';
+      const totalSlides = state.lastResults.reduce((acc, r) => acc + (r.slides ? r.slides.filter((s) => s.selected !== false).length : 0), 0);
+      updateResultBarActions(summaryMsg || `已自动下载 ${state.lastResults.length} 节（共 ${totalSlides} 页 PPT）· 可点下方按钮打开预览`);
+    }
+
+    async function autoDownloadLecture(lecRes, seqLabel, fmt) {
+      const Exporters = global.LectureExporters;
+      const validSlides = (lecRes && lecRes.slides || []).filter((s) => s.selected !== false);
+      if (!validSlides.length) throw new Error('未能识别到有效 PPT 页面');
+      const filename = formatNumberedExportName(seqLabel, lecRes.title, fmt);
+      let blob = null;
+      if (fmt === 'pdf') {
+        blob = Exporters.buildPdfBlob(validSlides, { layout: 'single', showTimestamp: true });
+      } else if (fmt === 'handout') {
+        blob = Exporters.buildPdfBlob(validSlides, { layout: 'handout', showTimestamp: true });
+      } else {
+        blob = await Exporters.buildPptxBlob(validSlides, lecRes.title, { preferJpeg: true });
+      }
+      triggerBlob(blob, filename);
+      return { filename, validCount: validSlides.length, sizeBytes: blob.size };
+    }
+
+    openStudioBtn.onclick = () => {
       if (state.lastResults.length) {
         openBatchReviewModal(state.lastResults, { courseTitle: state.lastCourseTitle });
       }
     };
 
-    dock.querySelector('#l2p-btn-quick-zip').onclick = async () => {
+    quickZipBtn.onclick = async () => {
       if (!state.lastResults.length) return;
-      const btn = dock.querySelector('#l2p-btn-quick-zip');
-      const prevTxt = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = '打包中...';
+      const prevTxt = quickZipBtn.textContent;
+      quickZipBtn.disabled = true;
+      quickZipBtn.textContent = '打包中...';
       try {
         const Exporters = global.LectureExporters;
         const safe = (state.lastCourseTitle || '课程合集').replace(/[<>:"/\\|?*]/g, '_').slice(0, 56);
@@ -2298,105 +2475,108 @@
       } catch (err) {
         alert(`打包失败：${err && err.message || err}`);
       } finally {
-        btn.disabled = false;
-        btn.textContent = prevTxt;
+        quickZipBtn.disabled = false;
+        quickZipBtn.textContent = prevTxt;
       }
     };
 
     stopBtn.onclick = () => { state.stopRequested = true; };
 
-    runBtn.onclick = async () => {
-      if (state.running) return;
+    function getSharedScanOpts() {
+      const [rawStep, rawConc, rawMaxStep] = String(optStep.value || '8|8|12').split('|');
+      return {
+        streamChoice: optStream.value,
+        stepSec: Number(rawStep) || 8,
+        concurrency: Number(rawConc) || 8,
+        maxAdaptiveStepSec: Number(rawMaxStep) || 12,
+        filterDesktop: optDesktop.checked,
+        mergeAnimations: optAnim.checked,
+        globalDedup: optDedup.checked,
+        enableLocalOcr: optOcr ? optOcr.checked : true,
+        autoSaveFmt: (optAutoSaveFmt && optAutoSaveFmt.value) || 'pptx',
+        skipBlankFrames: true,
+      };
+    }
+
+    const formatPhaseMsg = (prefix, pct, count, modeLabel, elapsed, span, phase, totalUnique) => {
+      if (phase === 'ocr') {
+        return `${prefix}本地离线 OCR 核验动画页 ${pct}%（${count}/${totalUnique || count} 页）`;
+      }
+      if (phase === 'hd') {
+        return `${prefix}抓取终版高清页 ${pct}%（${count}/${totalUnique || count} 页）`;
+      }
+      const eff = Math.round((((pct / 75) * span) / Math.max(0.2, elapsed)));
+      return `${prefix}扫描换页 ${pct}% · ${eff}× (${modeLabel}) · 候选 ${count} 页`;
+    };
+
+    async function runBatchQueue(queue) {
+      if (state.running || !queue || !queue.length) return;
       await ensureCoreLibs();
       state.running = true;
       state.stopRequested = false;
+      state.lastSingleFailed = false;
       runBtn.disabled = true;
       stopBtn.style.display = 'inline-block';
-      resultBar.style.display = 'none';
       progThumb.style.display = 'none';
 
-      const streamChoice = optStream.value;
-      const [rawStep, rawConc, rawMaxStep] = String(optStep.value || '10|8|18').split('|');
-      const stepSec = Number(rawStep) || 10;
-      const concurrency = Number(rawConc) || 8;
-      const maxAdaptiveStepSec = Number(rawMaxStep) || 18;
-      const filterDesktop = optDesktop.checked;
-      const mergeAnimations = optAnim.checked;
-      const globalDedup = optDedup.checked;
-      const enableLocalOcr = optOcr ? optOcr.checked : true;
-      const skipBlankFrames = true;
-
-      const formatPhaseMsg = (prefix, pct, count, modeLabel, elapsed, span, phase, totalUnique) => {
-        if (phase === 'ocr') {
-          return `${prefix}本地离线 OCR 核验动画页 ${pct}%（${count}/${totalUnique || count} 页）`;
-        }
-        if (phase === 'hd') {
-          return `${prefix}抓取终版高清页 ${pct}%（${count}/${totalUnique || count} 页）`;
-        }
-        const eff = Math.round((((pct / 75) * span) / Math.max(0.2, elapsed)));
-        return `${prefix}扫描换页 ${pct}% · ${eff}× (${modeLabel}) · 候选 ${count} 页`;
-      };
+      const opts = getSharedScanOpts();
+      const totalCount = queue.length;
+      const isLargeBatch = totalCount >= 8;
+      const keepForPreview = totalCount <= 8;
+      const batchConc = isLargeBatch ? Math.min(opts.concurrency, 6) : opts.concurrency;
+      const batchMaxW = isLargeBatch ? 1600 : 1920;
+      const batchQual = isLargeBatch ? 0.84 : 0.90;
+      const retainedResults = [];
+      let savedLectures = 0;
+      let savedPagesTotal = 0;
+      let runFailed = 0;
 
       try {
-        if (state.activeTab === 'batch') {
-          const queue = state.schedules.filter((s) => s.hasReplay && state.selectedIds.has(s.scheduleId));
-          if (!queue.length) throw new Error('请先勾选至少 1 节已录制的课时。');
+        for (let i = 0; i < totalCount; i++) {
+          if (state.stopRequested) break;
+          const item = queue[i];
+          const cid = item.courseId || state.courseId;
+          const seqLabel = item.seqLabel || String(i + 1).padStart(2, '0');
+          const rowTag = schedListEl.querySelector(`.l2p-row-tag[data-sid="${CSS.escape(item.scheduleId)}"]`);
+          if (rowTag) { rowTag.textContent = '提取中...'; rowTag.style.color = '#38bdf8'; }
 
-          const Exporters = global.LectureExporters;
-          const results = [];
-          const totalCount = queue.length;
-          const isLargeBatch = totalCount >= 8;
-          const autoSaveBatch = Boolean(optAutoSave && optAutoSave.checked);
-          const autoSaveFmt = (optAutoSaveFmt && optAutoSaveFmt.value) || 'pptx';
-          const batchConc = isLargeBatch ? Math.min(concurrency, 6) : concurrency;
-          const batchMaxW = isLargeBatch ? 1600 : 1920;
-          const batchQual = isLargeBatch ? 0.84 : 0.90;
-          let savedLectures = 0;
-          let savedPagesTotal = 0;
-          let failedCount = 0;
+          let lecSuccess = false;
+          let lastErrMsg = '';
 
-          for (let i = 0; i < totalCount; i++) {
-            if (state.stopRequested) break;
-            const item = queue[i];
-            const rowTag = schedListEl.querySelector(`.l2p-row-tag[data-sid="${CSS.escape(item.scheduleId)}"]`);
-            if (rowTag) { rowTag.textContent = '提取中...'; rowTag.style.color = '#38bdf8'; }
-
+          // Automatic 1x silent retry on transient stream/decode hiccup before marking failed
+          for (let attempt = 1; attempt <= 2 && !state.stopRequested; attempt++) {
             try {
-              setLiveStatus(`正在获取第 ${i + 1}/${totalCount} 节流地址：${item.shortLabel}...`, Math.round((i / totalCount) * 100), true, false);
-              const cid = item.courseId || state.courseId;
+              const attemptPrefix = attempt > 1 ? `[重试] ` : '';
+              setLiveStatus(`${attemptPrefix}第 ${i + 1}/${totalCount} 节 (#${seqLabel} ${item.shortLabel}) 获取流地址...`, Math.round((i / totalCount) * 100), true, false);
               const cap = await fetchCaptureDetails(cid, item.captureCode);
-              const targetUrl = streamChoice === 'instructor'
+              const targetUrl = opts.streamChoice === 'instructor'
                 ? (cap.instructorUrl || cap.encoderUrl)
                 : (cap.encoderUrl || cap.instructorUrl);
 
-              if (!targetUrl) {
-                if (rowTag) { rowTag.textContent = '无视频源'; rowTag.style.color = '#f87171'; }
-                failedCount++;
-                continue;
-              }
+              if (!targetUrl) throw new Error('无可用视频流');
 
               const lecRes = await extractSingleStreamSlides({
                 streamUrl: targetUrl,
                 fallbackVideo: null,
                 knownDuration: item.durationSec || 0,
                 title: item.suggestedTitle,
-                shortLabel: item.shortLabel,
+                shortLabel: `#${seqLabel} ${item.shortLabel}`,
                 metaLine: item.metaLine,
                 courseName: item.courseName || state.courseName,
-                streamChoice,
-                stepSec,
+                streamChoice: opts.streamChoice,
+                stepSec: opts.stepSec,
                 concurrency: batchConc,
-                maxAdaptiveStepSec,
+                maxAdaptiveStepSec: opts.maxAdaptiveStepSec,
                 startSecInput: '00:00',
                 endSecInput: '',
-                mergeAnimations,
-                globalDedup,
-                skipBlankFrames,
-                filterDesktop,
-                enableLocalOcr,
+                mergeAnimations: opts.mergeAnimations,
+                globalDedup: opts.globalDedup,
+                skipBlankFrames: opts.skipBlankFrames,
+                filterDesktop: opts.filterDesktop,
+                enableLocalOcr: opts.enableLocalOcr,
                 maxWidth: batchMaxW,
                 jpegQuality: batchQual,
-                compactBatch: totalCount >= 5,
+                compactBatch: totalCount >= 4,
                 captions: cap.captions,
                 chapters: cap.chapters,
                 keepSeeker: false,
@@ -2407,133 +2587,189 @@
                 },
                 onProgress: (pct, count, seeks, modeLabel, elapsed, span, phase, totalUnique) => {
                   const overallPct = Math.round(((i + pct / 100) / totalCount) * 100);
-                  setLiveStatus(formatPhaseMsg(`批量 ${i + 1}/${totalCount}（${item.shortLabel}）· `, pct, count, modeLabel, elapsed, span, phase, totalUnique), overallPct, true, false);
+                  setLiveStatus(formatPhaseMsg(`${attemptPrefix}批量 ${i + 1}/${totalCount} (#${seqLabel} ${item.shortLabel}) · `, pct, count, modeLabel, elapsed, span, phase, totalUnique), overallPct, true, false);
                 },
               });
 
-              const validSlides = lecRes.slides.filter((s) => s.selected !== false);
-              const validPptCnt = validSlides.length;
+              const dlInfo = await autoDownloadLecture(lecRes, seqLabel, opts.autoSaveFmt);
+              savedLectures++;
+              savedPagesTotal += dlInfo.validCount;
+              state.failedIds.delete(item.scheduleId);
+              setScheduleRunStatus(cid, item.scheduleId, { status: 'done', pages: dlInfo.validCount, seqLabel });
 
-              if (autoSaveBatch && validPptCnt > 0) {
-                const prefix = String(i + 1).padStart(2, '0');
-                const safeLec = String(lecRes.title || item.shortLabel || `lecture_${prefix}`).replace(/[<>:"/\\|?*]/g, '_').slice(0, 60);
-                let outBlob = null;
-                let outName = '';
-                if (autoSaveFmt === 'pdf') {
-                  outBlob = Exporters.buildPdfBlob(validSlides, { layout: 'single', showTimestamp: true });
-                  outName = `${prefix}_${safeLec}.pdf`;
-                } else if (autoSaveFmt === 'handout') {
-                  outBlob = Exporters.buildPdfBlob(validSlides, { layout: 'handout', showTimestamp: true });
-                  outName = `${prefix}_${safeLec}_笔记讲义.pdf`;
-                } else {
-                  outBlob = await Exporters.buildPptxBlob(validSlides, lecRes.title, { preferJpeg: true });
-                  outName = `${prefix}_${safeLec}.pptx`;
-                }
-                triggerBlob(outBlob, outName);
-                savedLectures++;
-                savedPagesTotal += validPptCnt;
-                // Release ALL slide image blobs & buffers immediately so peak RAM stays constant even across 50-100 lectures!
+              if (keepForPreview) {
+                lecRes.title = formatNumberedExportName(seqLabel, lecRes.title, 'pptx').replace(/\.pptx$/i, '');
+                retainedResults.push(lecRes);
+              } else {
+                // Free image blobs immediately for >8 lecture batches so memory stays flat (<80 MB)!
                 for (const s of lecRes.slides) {
-                  s.jpgBlob = null;
-                  s.jpgDataUrl = '';
-                  s.pngDataUrl = '';
-                  s.gray = null;
-                  s.rgbSig = null;
-                  s.hiResSig = null;
+                  s.jpgBlob = null; s.jpgDataUrl = ''; s.pngDataUrl = ''; s.gray = null; s.rgbSig = null; s.hiResSig = null;
                 }
                 lecRes.slides.length = 0;
-                if (rowTag) { rowTag.textContent = `✓ 已存 ${validPptCnt}页`; rowTag.style.color = '#34d399'; }
-                await sleepMs(450);
-              } else {
-                results.push(lecRes);
-                if (rowTag) { rowTag.textContent = `✓ ${validPptCnt}页`; rowTag.style.color = '#34d399'; }
               }
+
+              if (rowTag) { rowTag.textContent = `✓ 已下 ${dlInfo.validCount}页`; rowTag.style.color = '#34d399'; }
+              lecSuccess = true;
+              await sleepMs(400);
+              break;
             } catch (lecErr) {
-              failedCount++;
-              if (rowTag) { rowTag.textContent = '跳过(异常)'; rowTag.style.color = '#f87171'; }
-              setLiveStatus(`第 ${i + 1}/${totalCount} 节（${item.shortLabel}）提取异常已跳过，继续下一节...`, Math.round(((i + 1) / totalCount) * 100), true, false);
-            }
-
-            // Give Chromium GPU/DXVA decoder & GC a brief 350ms cooldown between lectures so hardware decoders never exhaust!
-            progThumb.removeAttribute('src');
-            progThumb.style.display = 'none';
-            if (i + 1 < totalCount && !state.stopRequested) {
-              await sleepMs(350);
+              lastErrMsg = String(lecErr && lecErr.message || lecErr);
+              if (attempt === 1 && !state.stopRequested) {
+                setLiveStatus(`#${seqLabel} ${item.shortLabel} 临时异常，1.2 秒后自动重试一次...`, Math.round(((i + 0.5) / totalCount) * 100), true, false);
+                await sleepMs(1200);
+              }
             }
           }
 
-          if (autoSaveBatch) {
-            if (!savedLectures) throw new Error('未能提取到有效课时，请确认所选课时已有可播放的录播视频。');
-            const failNote = failedCount > 0 ? `，跳过异常 ${failedCount} 节` : '';
-            setLiveStatus(`大批量逐节保存完成：已自动下载 ${savedLectures} 节（共 ${savedPagesTotal} 页 PPT${failNote}）`, 100, false, false);
-          } else {
-            if (!results.length) throw new Error('未能提取到有效课时，请确认所选课时已有可播放的录播视频。');
-            const totalValid = results.reduce((a, b) => a + b.slides.filter((s) => s.selected !== false).length, 0);
-            const failNote = failedCount > 0 ? `，跳过异常 ${failedCount} 节` : '';
-            setLiveStatus(`批量提取完成：共 ${results.length} 节，有效 PPT ${totalValid} 页${failNote}`, 100, false, false);
-            showResultActions(results, state.courseName || results[0].courseName || '课程合集');
-            openBatchReviewModal(results, { courseTitle: state.courseName || results[0].courseName || '课程合集' });
+          if (!lecSuccess && !state.stopRequested) {
+            runFailed++;
+            state.failedIds.add(item.scheduleId);
+            setScheduleRunStatus(cid, item.scheduleId, { status: 'failed', seqLabel, error: lastErrMsg });
+            if (rowTag) { rowTag.textContent = '失败'; rowTag.style.color = '#f87171'; }
           }
-        } else {
-          // Single-lecture playback extraction
-          const route = parseXjtuRoute();
-          const streams = detectXjtuStreams();
-          const domMeta = extractXjtuDomMeta();
-          setLiveStatus(`正在启动 ${concurrency} 路并发离屏扫描...`, 4, true, false);
-          const extras = await fetchXjtuPlatformExtras(route);
-          const targetVideo = streamChoice === 'encoder'
-            ? streams.encoder
-            : (streamChoice === 'instructor' ? streams.instructor : streams.primary);
-          const streamUrl = streamChoice === 'encoder'
-            ? (streams.encoderSrc || extras.encoderUrl || '')
-            : (streamChoice === 'instructor' ? (streams.instructorSrc || extras.instructorUrl || '') : (targetVideo && (targetVideo.currentSrc || targetVideo.src)) || '');
 
-          const lecRes = await extractSingleStreamSlides({
-            streamUrl,
-            fallbackVideo: targetVideo,
-            knownDuration: streams.duration || 0,
-            title: domMeta.suggestedTitle,
-            shortLabel: domMeta.period || domMeta.courseTitle,
-            metaLine: domMeta.metaLine,
-            courseName: domMeta.courseTitle,
-            streamChoice,
-            stepSec,
-            concurrency,
-            maxAdaptiveStepSec,
-            startSecInput: singleStartInp.value,
-            endSecInput: singleEndInp.value,
-            mergeAnimations,
-            globalDedup,
-            skipBlankFrames,
-            filterDesktop,
-            enableLocalOcr,
-            captions: extras.captions,
-            chapters: extras.chapters,
-            keepSeeker: true,
-            shouldStop: () => state.stopRequested,
-            onSlidePreview: (jpg) => {
-              progThumb.style.display = 'block';
-              progThumb.src = jpg;
-            },
-            onProgress: (pct, count, seeks, modeLabel, elapsed, span, phase, totalUnique) => {
-              setLiveStatus(formatPhaseMsg('', pct, count, modeLabel, elapsed, span, phase, totalUnique), pct, true, false);
-            },
-          });
-
-          const validPptCnt = lecRes.slides.filter((s) => s.selected !== false).length;
-          setLiveStatus(`提取完成：有效 PPT ${validPptCnt} 页（耗时 ${lecRes.elapsedSec}s${lecRes.filteredDesktopCount ? ` · 已过滤 ${lecRes.filteredDesktopCount} 页桌面` : ''}）`, 100, false, false);
-          showResultActions([lecRes], domMeta.suggestedTitle);
-          openBatchReviewModal([lecRes], { courseTitle: domMeta.suggestedTitle });
+          progThumb.removeAttribute('src');
+          progThumb.style.display = 'none';
+          if (i + 1 < totalCount && !state.stopRequested) {
+            await sleepMs(350);
+          }
         }
+
+        const totalFailNow = state.failedIds.size;
+        const failNote = totalFailNow > 0 ? `，失败 ${totalFailNow} 节可一键重试` : '';
+        const previewNote = keepForPreview && retainedResults.length ? ' · 点击下方按钮可打开预览' : (savedLectures > 0 ? ' · 已自动释放内存' : '');
+        const summaryMsg = `已自动下载 ${savedLectures} 节（共 ${savedPagesTotal} 页 PPT${failNote}）${previewNote}`;
+        setLiveStatus(summaryMsg, 100, false, savedLectures === 0 && runFailed > 0);
+
+        const courseTitle = state.courseName || (retainedResults[0] && retainedResults[0].courseName) || '课程合集';
+        showResultActions(retainedResults, courseTitle, summaryMsg);
+        renderScheduleChecklist();
       } catch (err) {
-        const msg = err && err.name === 'SecurityError'
-          ? '检测到跨域画布限制，请确认已使用 xjtu-syxt-ppt 助手独立浏览器扩展。'
-          : `提取失败：${err.message || err}`;
-        setLiveStatus(msg, undefined, false, true);
+        setLiveStatus(`批量提取失败：${err.message || err}`, undefined, false, true);
       } finally {
         state.running = false;
         stopBtn.style.display = 'none';
         updateRunButtonLabel();
+      }
+    }
+
+    async function runSingleExtraction() {
+      if (state.running) return;
+      await ensureCoreLibs();
+      state.running = true;
+      state.stopRequested = false;
+      state.lastSingleFailed = false;
+      runBtn.disabled = true;
+      stopBtn.style.display = 'inline-block';
+      progThumb.style.display = 'none';
+
+      const opts = getSharedScanOpts();
+      try {
+        const route = parseXjtuRoute();
+        const streams = detectXjtuStreams();
+        const domMeta = extractXjtuDomMeta();
+        setLiveStatus(`正在启动 ${opts.concurrency} 路帧同步并发扫描...`, 4, true, false);
+        const extras = await fetchXjtuPlatformExtras(route);
+        const targetVideo = opts.streamChoice === 'encoder'
+          ? streams.encoder
+          : (opts.streamChoice === 'instructor' ? streams.instructor : streams.primary);
+        const streamUrl = opts.streamChoice === 'encoder'
+          ? (streams.encoderSrc || extras.encoderUrl || '')
+          : (opts.streamChoice === 'instructor' ? (streams.instructorSrc || extras.instructorUrl || '') : (targetVideo && (targetVideo.currentSrc || targetVideo.src)) || '');
+
+        // Resolve canonical sequence number (user input > cached course seqMap > fetch directory once)
+        let seqLabel = singleSeqInp ? singleSeqInp.value.trim() : '';
+        if (!seqLabel && route.courseId && route.scheduleId) {
+          let cached = lookupCachedSeqInfo(route.courseId, route.scheduleId);
+          if (!cached) {
+            await fetchCourseDirectory(route.courseId).catch(() => {});
+            cached = lookupCachedSeqInfo(route.courseId, route.scheduleId);
+          }
+          if (cached && cached.seqLabel) {
+            seqLabel = cached.seqLabel;
+            if (singleSeqInp) singleSeqInp.value = seqLabel;
+          }
+        }
+
+        const lecRes = await extractSingleStreamSlides({
+          streamUrl,
+          fallbackVideo: targetVideo,
+          knownDuration: streams.duration || 0,
+          title: domMeta.suggestedTitle,
+          shortLabel: seqLabel ? `#${seqLabel} ${domMeta.period || domMeta.courseTitle}` : (domMeta.period || domMeta.courseTitle),
+          metaLine: domMeta.metaLine,
+          courseName: domMeta.courseTitle,
+          streamChoice: opts.streamChoice,
+          stepSec: opts.stepSec,
+          concurrency: opts.concurrency,
+          maxAdaptiveStepSec: opts.maxAdaptiveStepSec,
+          startSecInput: singleStartInp.value,
+          endSecInput: singleEndInp.value,
+          mergeAnimations: opts.mergeAnimations,
+          globalDedup: opts.globalDedup,
+          skipBlankFrames: opts.skipBlankFrames,
+          filterDesktop: opts.filterDesktop,
+          enableLocalOcr: opts.enableLocalOcr,
+          captions: extras.captions,
+          chapters: extras.chapters,
+          keepSeeker: true,
+          shouldStop: () => state.stopRequested,
+          onSlidePreview: (jpg) => {
+            progThumb.style.display = 'block';
+            progThumb.src = jpg;
+          },
+          onProgress: (pct, count, seeks, modeLabel, elapsed, span, phase, totalUnique) => {
+            setLiveStatus(formatPhaseMsg(seqLabel ? `#${seqLabel} ` : '', pct, count, modeLabel, elapsed, span, phase, totalUnique), pct, true, false);
+          },
+        });
+
+        const dlInfo = await autoDownloadLecture(lecRes, seqLabel, opts.autoSaveFmt);
+        lecRes.title = formatNumberedExportName(seqLabel, lecRes.title, 'pptx').replace(/\.pptx$/i, '');
+        if (route.courseId && route.scheduleId) {
+          state.failedIds.delete(route.scheduleId);
+          setScheduleRunStatus(route.courseId, route.scheduleId, { status: 'done', pages: dlInfo.validCount, seqLabel });
+        }
+
+        const summaryMsg = `已自动下载 ${dlInfo.filename}（${dlInfo.validCount} 页，耗时 ${lecRes.elapsedSec}s）· 点击下方可预览校对`;
+        setLiveStatus(summaryMsg, 100, false, false);
+        showResultActions([lecRes], lecRes.title, summaryMsg);
+      } catch (err) {
+        state.lastSingleFailed = true;
+        const msg = err && err.name === 'SecurityError'
+          ? '检测到跨域画布限制，请确认已使用 xjtu-syxt-ppt 助手独立浏览器扩展。'
+          : `提取失败：${err.message || err}`;
+        setLiveStatus(msg, undefined, false, true);
+        updateResultBarActions(msg);
+      } finally {
+        state.running = false;
+        stopBtn.style.display = 'none';
+        updateRunButtonLabel();
+      }
+    }
+
+    if (retryFailedBtn) {
+      retryFailedBtn.onclick = () => {
+        if (state.running) return;
+        if (state.failedIds.size > 0) {
+          const failedQueue = state.schedules.filter((s) => s.hasReplay && state.failedIds.has(s.scheduleId));
+          if (failedQueue.length) runBatchQueue(failedQueue);
+        } else if (state.activeTab === 'single' && state.lastSingleFailed) {
+          runSingleExtraction();
+        }
+      };
+    }
+
+    runBtn.onclick = async () => {
+      if (state.running) return;
+      if (state.activeTab === 'batch') {
+        const queue = state.schedules.filter((s) => s.hasReplay && state.selectedIds.has(s.scheduleId));
+        if (!queue.length) {
+          setLiveStatus('请先勾选至少 1 节已录制的课时。', undefined, false, true);
+          return;
+        }
+        await runBatchQueue(queue);
+      } else {
+        await runSingleExtraction();
       }
     };
 
@@ -2624,6 +2860,8 @@
     parseTimeInput,
     extractLessonVideoUrls,
     normalizeXjtuSchedules,
+    assignCanonicalSequenceNumbers,
+    formatNumberedExportName,
     detectXjtuStreams,
     extractXjtuDomMeta,
     fetchCourseDirectory,
