@@ -22,7 +22,7 @@ console.log('1. Validating MV3 manifest & bundled offline OCR runtime...');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension/manifest.json'), 'utf8'));
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.name, 'xjtu-syxt-ppt 助手');
-assert.equal(manifest.version, '1.4.0');
+assert.equal(manifest.version, '1.5.0');
 assert.ok(manifest.permissions.includes('offscreen'));
 assert.ok(!manifest.content_scripts[0].js.includes('lib/mp4-webcodecs.js'), 'I-frame-only decoder must not be in content_scripts');
 assert.ok(manifest.content_security_policy.extension_pages.includes('wasm-unsafe-eval'));
@@ -363,5 +363,20 @@ assert.equal(course32[3].seqLabel, '');
 assert.equal(XjtuRms.formatNumberedExportName('14', '线性代数_第15讲', 'pptx'), '14_线性代数_第15讲.pptx');
 assert.equal(XjtuRms.formatNumberedExportName('14', '14_线性代数_第15讲', 'pptx'), '14_线性代数_第15讲.pptx');
 assert.equal(XjtuRms.formatNumberedExportName('5', '高等数学:第5讲', 'handout'), '05_高等数学_第5讲_笔记讲义.pdf');
+
+console.log('9. Testing v1.5.0 default every-flip zero-miss capture mode (mergeAnimations=false, globalDedup=false)...');
+// Captures EVERY distinct screen change/flip & back-flip in strict order, while still stitching exact static worker-boundary duplicates!
+const zeroMissRes = SlideEngine.consolidateAnimationSlides([
+  { startSec: 0, endSec: 15, captureSec: 12, gray: anim0, jpgDataUrl: 'F0' },
+  { startSec: 15, endSec: 30, captureSec: 28, gray: anim1, jpgDataUrl: 'F1' },
+  { startSec: 30, endSec: 45, captureSec: 42, gray: anim2, jpgDataUrl: 'F2_A' },
+  { startSec: 45, endSec: 60, captureSec: 58, gray: anim2, jpgDataUrl: 'F2_B_BOUNDARY' },
+  { startSec: 60, endSec: 75, captureSec: 72, gray: anim1, jpgDataUrl: 'F3_BACKFLIP' },
+], { mergeAnimations: false, globalDedup: false });
+assert.deepEqual(
+  zeroMissRes.slides.map((s) => s.jpgDataUrl),
+  ['F0', 'F1', 'F2_B_BOUNDARY', 'F3_BACKFLIP'],
+  'Default every-flip mode must keep every distinct flip/back-flip while stitching exact static boundary duplicates'
+);
 
 console.log('\nALL_XJTU_SYXT_PPT_TESTS_PASSED=TRUE');
