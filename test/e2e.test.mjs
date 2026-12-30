@@ -22,7 +22,7 @@ console.log('1. Validating MV3 manifest & bundled offline OCR runtime...');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension/manifest.json'), 'utf8'));
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.name, 'xjtu-syxt-ppt 助手');
-assert.equal(manifest.version, '1.3.0');
+assert.equal(manifest.version, '1.4.0');
 assert.ok(manifest.permissions.includes('offscreen'));
 assert.ok(!manifest.content_scripts[0].js.includes('lib/mp4-webcodecs.js'), 'I-frame-only decoder must not be in content_scripts');
 assert.ok(manifest.content_security_policy.extension_pages.includes('wasm-unsafe-eval'));
@@ -347,5 +347,21 @@ assert.equal(Buffer.from(await pdfBlob.slice(0, 8).arrayBuffer()).toString('asci
 const multiZipBlob = await Exporters.buildMultiLecturePackZipBlob('高等数学', blobJobs30, { preferJpeg: true, pdfLayout: 'single' });
 assert.equal(Buffer.from(await multiZipBlob.slice(0, 2).arrayBuffer()).toString('ascii'), 'PK');
 assert.ok(multiZipBlob.size > 100000, `Expected valid 30-lecture ZIP Blob, got ${multiZipBlob.size} bytes`);
+
+console.log('8. Testing v1.4.0 canonical course numbering & standalone retry filename restoration...');
+const course32 = Array.from({ length: 34 }, (_, idx) => ({
+  scheduleId: String(5000 + idx),
+  hasReplay: idx !== 3 && idx !== 18, // 32 recorded lectures + 2 unrecorded
+  shortLabel: `第${Math.floor(idx / 2) + 1}周 第${(idx % 2) + 1}节`,
+  suggestedTitle: `线性代数_第${idx + 1}讲`,
+}));
+const seqRes = XjtuRms.assignCanonicalSequenceNumbers(course32);
+assert.equal(seqRes.totalRecorded, 32);
+assert.equal(seqRes.seqMap['5000'].seqLabel, '01');
+assert.equal(seqRes.seqMap['5014'].seqLabel, '14'); // skips unrecorded idx 3 -> 14th recorded lecture!
+assert.equal(course32[3].seqLabel, '');
+assert.equal(XjtuRms.formatNumberedExportName('14', '线性代数_第15讲', 'pptx'), '14_线性代数_第15讲.pptx');
+assert.equal(XjtuRms.formatNumberedExportName('14', '14_线性代数_第15讲', 'pptx'), '14_线性代数_第15讲.pptx');
+assert.equal(XjtuRms.formatNumberedExportName('5', '高等数学:第5讲', 'handout'), '05_高等数学_第5讲_笔记讲义.pdf');
 
 console.log('\nALL_XJTU_SYXT_PPT_TESTS_PASSED=TRUE');
