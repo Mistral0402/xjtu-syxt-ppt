@@ -22,7 +22,7 @@ console.log('1. Validating MV3 manifest & bundled offline OCR runtime...');
 const manifest = JSON.parse(fs.readFileSync(path.join(root, 'extension/manifest.json'), 'utf8'));
 assert.equal(manifest.manifest_version, 3);
 assert.equal(manifest.name, 'xjtu-syxt-ppt 助手');
-assert.equal(manifest.version, '1.2.1');
+assert.equal(manifest.version, '1.3.0');
 assert.ok(manifest.permissions.includes('offscreen'));
 assert.ok(!manifest.content_scripts[0].js.includes('lib/mp4-webcodecs.js'), 'I-frame-only decoder must not be in content_scripts');
 assert.ok(manifest.content_security_policy.extension_pages.includes('wasm-unsafe-eval'));
@@ -319,5 +319,33 @@ assert.equal(shiftCons.slides[0].jpgDataUrl, 'SETTLED_FINAL');
 
 // Distinct slides with shared template must NEVER falsely match under shift search!
 assert.equal(SlideEngine.compareShiftedSlide(tpl1, tpl2, { shortInterval: true }).relation, 'different');
+
+console.log('7. Stress-testing v1.3.0 zero-copy Blob exporters across 30 lectures (900 slides, zero base64 strings)...');
+const tinyBlob = Exporters.dataUrlToBlob(TINY_JPEG_URL, 'image/jpeg');
+assert.equal(tinyBlob.size, TINY_JPEG.length);
+const blobJobs30 = Array.from({ length: 30 }, (_, lecIdx) => ({
+  title: `高等数学_第${lecIdx + 1}节`,
+  shortLabel: `第${Math.floor(lecIdx / 2) + 1}周 第${(lecIdx % 2) + 1}节`,
+  slides: Array.from({ length: 30 }, (_, sIdx) => ({
+    id: sIdx + 1,
+    timestamp: Exporters.formatTimestamp(sIdx * 60),
+    timeRange: `${Exporters.formatTimestamp(sIdx * 60)} - ${Exporters.formatTimestamp((sIdx + 1) * 60)}`,
+    width: 1600,
+    height: 900,
+    jpgBlob: tinyBlob,
+    jpgSize: tinyBlob.size,
+    jpgDataUrl: '',
+    selected: true,
+  })),
+}));
+const pptxBlob = await Exporters.buildPptxBlob(blobJobs30[0].slides, blobJobs30[0].title, { preferJpeg: true });
+assert.equal(Buffer.from(await pptxBlob.slice(0, 2).arrayBuffer()).toString('ascii'), 'PK');
+
+const pdfBlob = Exporters.buildPdfBlob(blobJobs30[0].slides, { layout: 'handout', showTimestamp: true });
+assert.equal(Buffer.from(await pdfBlob.slice(0, 8).arrayBuffer()).toString('ascii'), '%PDF-1.4');
+
+const multiZipBlob = await Exporters.buildMultiLecturePackZipBlob('高等数学', blobJobs30, { preferJpeg: true, pdfLayout: 'single' });
+assert.equal(Buffer.from(await multiZipBlob.slice(0, 2).arrayBuffer()).toString('ascii'), 'PK');
+assert.ok(multiZipBlob.size > 100000, `Expected valid 30-lecture ZIP Blob, got ${multiZipBlob.size} bytes`);
 
 console.log('\nALL_XJTU_SYXT_PPT_TESTS_PASSED=TRUE');
