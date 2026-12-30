@@ -1,9 +1,9 @@
-# xjtu-syxt-ppt installer (v1.2.1)
+# xjtu-syxt-ppt installer (v1.3.0)
 $ErrorActionPreference = 'Stop'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
 
 Write-Host ''
-Write-Host 'xjtu-syxt-ppt 助手 (v1.2.1)' -ForegroundColor Cyan
+Write-Host 'xjtu-syxt-ppt 助手 (v1.3.0)' -ForegroundColor Cyan
 
 $targetDir = if ($env:XJTU_PPT_INSTALL_DIR) { $env:XJTU_PPT_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'xjtu-syxt-ppt\extension' }
 $scriptDir = if ($env:XJTU_PPT_SELF) { Split-Path -Parent $env:XJTU_PPT_SELF } elseif ($PSScriptRoot) { $PSScriptRoot } else { (Get-Location).Path }
@@ -130,7 +130,7 @@ $html = @"
   <div class="card">
     <div class="top">
       <h1>在浏览器中导入 xjtu-syxt-ppt 助手</h1>
-      <span class="ver">已部署 v1.2.1</span>
+      <span class="ver">已部署 v1.3.0</span>
     </div>
     <p class="sub">扩展目录路径已复制到剪贴板（也可点击下方「复制路径」再次复制）；若为覆盖升级，直接在扩展管理页点击刷新（↻）即可。</p>
     <div class="path-row">
