@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.3.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
+    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.4.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
     <a href="https://mistral0402.github.io/xjtu-syxt-ppt/"><img src="https://img.shields.io/badge/产品主页-在线访问-10b981?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Homepage" /></a>
     <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Tests-6366f1?style=for-the-badge&logo=githubactions&logoColor=white" alt="CI Tests" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=for-the-badge" alt="MIT License" /></a>
@@ -75,7 +75,7 @@ irm https://raw.githubusercontent.com/Mistral0402/xjtu-syxt-ppt/main/installer/i
 | 功能模块 | 功能说明 |
 | :--- | :--- |
 | **常驻悬浮工作窗** | 登录 `rms-v5.xjtu.edu.cn` 后在页面右侧自动呈现可拖拽、可折叠的悬浮工作窗，在课程列表、课程目录与回放页间无缝衔接，后台运行时可折叠为迷你进度条。 |
-| **课程目录大批量提取** | 在课程目录页自动加载全部已录制课时并按周次分组展示，支持一次勾选数十节课时后台顺序抓取；大批量场景支持「逐节自动保存」与低内存流式导出，稳定运行不崩溃。 |
+| **固定编号自动下载与重试** | 按课程录制顺序分配并持久化固定编号（`01_`、`02_`…），批量与单节提取均默认自动下载；单节失败提供一键重试，事后单独补截亦自动恢复原编号，预览工作台按需二次点击打开。 |
 | **纯净无水印画面** | 自动优先提取教室电脑直录画面，有效避开页面水印覆层与讲台人物遮挡；同时支持按需切换至教室黑板实拍画面。 |
 | **帧同步高速并发扫描** | 采用多通道后台并发与浏览器帧同步机制，逐帧精准定位翻页节点并杜绝旧帧与乱序，常规单节课程十余秒即可完成提取。 |
 | **精准去重与动画合并** | 自动过滤课前桌面与空白过渡页（支持随时找回），结合画面色彩漂移补偿、边缘结构与离线文字识别，将多步渐显动画合并为完整终版并避免漏页。 |
@@ -89,7 +89,7 @@ irm https://raw.githubusercontent.com/Mistral0402/xjtu-syxt-ppt/main/installer/i
 ### 1. 课程目录多课时批量提取
 1. 登录 [西安交通大学资源管理平台](https://rms-v5.xjtu.edu.cn/my-capture-courses) 并进入任意课程的**目录页**；
 2. 右侧工作窗将自动列出该课程全部已录制课时，勾选需要提取的节次；
-3. 点击**「一并提取已选课时」**，完成后系统将自动打开预览与导出工作台。
+3. 点击**「一并提取已选课时」**，系统将按固定编号自动顺序下载；若个别课时失败，可直接点击行内或底部的**「重试失败课时」**补齐，也可点击**「打开预览与校对工作台」**按需审核。
 
 ### 2. 单节回放页精准提取
 1. 进入任意课时的**「观看回放」**页面，右侧工作窗自动识别当前课程标题与视频时长；
