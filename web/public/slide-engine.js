@@ -1693,7 +1693,11 @@
     // Guarantee strictly ascending chronological input before any consolidation!
     const orderedCandidates = candidates.slice().sort((a, b) => (a.startSec || 0) - (b.startSec || 0) || (a.captureSec || 0) - (b.captureSec || 0));
 
-    // Pass 1: Adjacent consolidation (duplicates, forward supersets, and reverse subsets)
+    // Pass 1: Adjacent consolidation
+    // When both mergeAnimations & globalDedup are OFF (default zero-miss mode):
+    //   ONLY stitch truly static identical adjacent frames (e.g., 8-worker segment boundaries),
+    //   preserving EVERY single real slide change / flip / reveal in strict chronological order!
+    const captureEveryFlip = !classroomMode && !mergeAnimations && !globalDedup;
     const runAdjacentPass = (list) => {
       if (list.length <= 1) return list;
       const out = [list[0]];
@@ -1702,6 +1706,21 @@
         const prev = out[out.length - 1];
         if (classroomMode) {
           if (frameDiffScore(prev.gray, curr.gray, true) < threshold * 0.65) {
+            applyReplace(prev, curr, false);
+            duplicateCount++;
+          } else {
+            out.push(curr);
+          }
+          continue;
+        }
+        if (captureEveryFlip) {
+          const sameStaticGray = frameDiffScore(prev.gray, curr.gray, false) < threshold * 0.70;
+          let sameStaticRgb = false;
+          if (!sameStaticGray && prev.rgbSig && curr.rgbSig) {
+            const rgbInfo = compareRgbDriftCompensated(prev.rgbSig, curr.rgbSig, { ignoreRect, thresholdPct: 1.2 });
+            if (rgbInfo.isSimilar && !rgbInfo.hasLocalDetail) sameStaticRgb = true;
+          }
+          if (sameStaticGray || sameStaticRgb) {
             applyReplace(prev, curr, false);
             duplicateCount++;
           } else {
@@ -2300,8 +2319,8 @@
     threshold = classroomMode ? 0.14 : 0.032,
     coarseStepSec = 8,
     maxAdaptiveStepSec = 12,
-    mergeAnimations = true,
-    globalDedup = true,
+    mergeAnimations = false,
+    globalDedup = false,
     skipBlankFrames = true,
     filterDesktop = true,
     startSec = 0,

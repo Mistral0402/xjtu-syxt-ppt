@@ -34,10 +34,10 @@
 
   async function ensureCoreLibs() {
     if (!global.LectureExporters) {
-      await loadScriptOnce(`${BASE_URL}/browser-exporters.js?v=1.4.0`);
+      await loadScriptOnce(`${BASE_URL}/browser-exporters.js?v=1.5.0`);
     }
     if (!global.LectureSlideEngine) {
-      await loadScriptOnce(`${BASE_URL}/slide-engine.js?v=1.4.0`);
+      await loadScriptOnce(`${BASE_URL}/slide-engine.js?v=1.5.0`);
     }
   }
 
@@ -2034,9 +2034,9 @@
 
           <div style="display:flex;flex-wrap:wrap;gap:8px 12px;font-size:11px;color:#cbd5e1;">
             <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input id="l2p-opt-desktop" type="checkbox" checked /> 过滤课前桌面/非PPT</label>
-            <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input id="l2p-opt-anim" type="checkbox" checked /> 多步动画仅留终版</label>
-            <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input id="l2p-opt-dedup" type="checkbox" checked /> 全局回翻去重</label>
-            <label style="display:flex;align-items:center;gap:4px;cursor:pointer;" title="对视觉疑似同页的候选页自动运行本地离线中文 OCR 文字比对，彻底合并半页与完整页"><input id="l2p-opt-ocr" type="checkbox" checked /> 本地 OCR 核验去重</label>
+            <label style="display:flex;align-items:center;gap:4px;cursor:pointer;" title="默认关闭：每次翻页/画面变化均完整截屏，绝不漏页；勾选后可合并渐显动画"><input id="l2p-opt-anim" type="checkbox" /> 合并多步动画</label>
+            <label style="display:flex;align-items:center;gap:4px;cursor:pointer;" title="默认关闭：保留老师回翻的每一页；勾选后自动折叠历史重复页"><input id="l2p-opt-dedup" type="checkbox" /> 全局回翻去重</label>
+            <label style="display:flex;align-items:center;gap:4px;cursor:pointer;" title="可选：启用本地离线中文 OCR 核验相邻疑似重复页"><input id="l2p-opt-ocr" type="checkbox" /> 本地 OCR 核验</label>
           </div>
 
           <!-- Live Progress & Thumbnail -->
