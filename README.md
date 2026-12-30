@@ -7,7 +7,7 @@
   </p>
 
   <p>
-    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.4.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
+    <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/releases/latest"><img src="https://img.shields.io/badge/Release-v1.5.0-0ea5e9?style=for-the-badge" alt="Latest Release" /></a>
     <a href="https://mistral0402.github.io/xjtu-syxt-ppt/"><img src="https://img.shields.io/badge/产品主页-在线访问-10b981?style=for-the-badge&logo=googlechrome&logoColor=white" alt="Homepage" /></a>
     <a href="https://github.com/Mistral0402/xjtu-syxt-ppt/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/CI-Tests-6366f1?style=for-the-badge&logo=githubactions&logoColor=white" alt="CI Tests" /></a>
     <a href="./LICENSE"><img src="https://img.shields.io/badge/License-MIT-475569?style=for-the-badge" alt="MIT License" /></a>
@@ -78,7 +78,7 @@ irm https://raw.githubusercontent.com/Mistral0402/xjtu-syxt-ppt/main/installer/i
 | **固定编号自动下载与重试** | 按课程录制顺序分配并持久化固定编号（`01_`、`02_`…），批量与单节提取均默认自动下载；单节失败提供一键重试，事后单独补截亦自动恢复原编号，预览工作台按需二次点击打开。 |
 | **纯净无水印画面** | 自动优先提取教室电脑直录画面，有效避开页面水印覆层与讲台人物遮挡；同时支持按需切换至教室黑板实拍画面。 |
 | **帧同步高速并发扫描** | 采用多通道后台并发与浏览器帧同步机制，逐帧精准定位翻页节点并杜绝旧帧与乱序，常规单节课程十余秒即可完成提取。 |
-| **精准去重与动画合并** | 自动过滤课前桌面与空白过渡页（支持随时找回），结合画面色彩漂移补偿、边缘结构与离线文字识别，将多步渐显动画合并为完整终版并避免漏页。 |
+| **逐次翻页零漏截** | 默认按时间顺序忠实捕获每一次有效翻页与画面变化（绝不漏页），自动过滤空白过渡与课前桌面等明显非课件画面；按需可开启多步动画合并、全局去重或离线 OCR 核验。 |
 | **可视化校对工作台** | 提供并排对比清理相似页（支持快捷键与撤销）、框选忽略干扰区域、一键离线文字深度去重、单页时间微调重截及按时间点手动补截。 |
 | **多格式复习资料导出** | 自动读取课程元数据规范命名，自由调节画质与文件体积，支持导出高清 **PPTX**、带章节目录书签的 **单页原画 PDF** 与 **A4 双页笔记讲义 PDF**，以及完整打包 **ZIP**。 |
 
