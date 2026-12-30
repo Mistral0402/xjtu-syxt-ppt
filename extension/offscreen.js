@@ -1,8 +1,25 @@
 'use strict';
 
 let schedulerPromise = null;
+let ocrJobCount = 0;
+const OCR_RECYCLE_AFTER = 120;
+
+async function resetOcrScheduler() {
+  const prev = schedulerPromise;
+  schedulerPromise = null;
+  ocrJobCount = 0;
+  if (prev) {
+    try {
+      const s = await prev;
+      if (s && typeof s.terminate === 'function') await s.terminate();
+    } catch {}
+  }
+}
 
 async function getOcrScheduler() {
+  if (ocrJobCount >= OCR_RECYCLE_AFTER) {
+    await resetOcrScheduler();
+  }
   if (schedulerPromise) return schedulerPromise;
   schedulerPromise = (async () => {
     if (typeof Tesseract === 'undefined' || !Tesseract.createWorker) {
@@ -72,7 +89,15 @@ function preprocessSlideForOcr(dataUrl) {
 async function recognizeSlideDataUrl(dataUrl) {
   const scheduler = await getOcrScheduler();
   const { canvas, height } = await preprocessSlideForOcr(dataUrl);
-  const res = await scheduler.addJob('recognize', canvas);
+  let res;
+  try {
+    res = await scheduler.addJob('recognize', canvas);
+    ocrJobCount++;
+  } finally {
+    // Release backing bitmap memory immediately (prevents OOM across 30+ lecture batches)
+    canvas.width = 0;
+    canvas.height = 0;
+  }
   const data = (res && res.data) || {};
   const lines = Array.isArray(data.lines) ? data.lines : [];
   const hdrCutoff = height * 0.18;
