@@ -654,6 +654,12 @@
     }
 
     function dispose() {
+      try {
+        tinyScratch.width = 0; tinyScratch.height = 0;
+        hdScratchBag.fullCanvas.width = 0; hdScratchBag.fullCanvas.height = 0;
+        hdScratchBag.deskCanvas.width = 0; hdScratchBag.deskCanvas.height = 0;
+        hdScratchBag.sampleCanvas.width = 0; hdScratchBag.sampleCanvas.height = 0;
+      } catch {}
       if (ownsVideo && activeVideo) {
         try {
           activeVideo.pause();
@@ -688,7 +694,103 @@
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(u), 5000);
+    setTimeout(() => URL.revokeObjectURL(u), 15000);
+  }
+
+  function compactSlideToBlob(slide, Exporters, dropHeavySigs) {
+    if (!slide) return slide;
+    if (!slide.jpgBlob && slide.jpgDataUrl && Exporters && typeof Exporters.dataUrlToBlob === 'function') {
+      try {
+        slide.jpgBlob = Exporters.dataUrlToBlob(slide.jpgDataUrl, 'image/jpeg');
+        slide.jpgSize = slide.jpgBlob.size;
+        slide.jpgDataUrl = '';
+      } catch {}
+    } else if (slide.jpgBlob && !slide.jpgSize) {
+      slide.jpgSize = slide.jpgBlob.size;
+    }
+    if (dropHeavySigs) {
+      slide.rgbSig = null;
+      slide.hiResSig = null;
+    }
+    return slide;
+  }
+
+  function slideImgUrl(slide, urlPool) {
+    if (!slide) return '';
+    if (slide.jpgDataUrl) return slide.jpgDataUrl;
+    if (slide.pngDataUrl) return slide.pngDataUrl;
+    if (slide.jpgBlob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const u = URL.createObjectURL(slide.jpgBlob);
+      if (urlPool) urlPool.push(u);
+      return u;
+    }
+    return '';
+  }
+
+  function revokeUrlPool(urlPool) {
+    if (!urlPool || !urlPool.length) return;
+    for (let i = 0; i < urlPool.length; i++) {
+      try { URL.revokeObjectURL(urlPool[i]); } catch {}
+    }
+    urlPool.length = 0;
+  }
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      if (!blob) return resolve('');
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('读取图片 Blob 失败'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function recompressSlideToBlob(slide, quality, maxWidth) {
+    return new Promise((resolve) => {
+      const tempUrls = [];
+      const src = slideImgUrl(slide, tempUrls);
+      if (!src || typeof Image === 'undefined') {
+        revokeUrlPool(tempUrls);
+        return resolve(slide);
+      }
+      const img = new Image();
+      img.onload = () => {
+        const w = maxWidth && img.width > maxWidth ? maxWidth : img.width;
+        const h = Math.max(16, Math.round(img.height * (w / Math.max(1, img.width))));
+        const c = document.createElement('canvas');
+        c.width = w;
+        c.height = h;
+        const ctx = c.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, 0, 0, w, h);
+        revokeUrlPool(tempUrls);
+        const q = Math.max(0.50, Math.min(0.96, quality || 0.84));
+        if (typeof c.toBlob === 'function') {
+          c.toBlob((blob) => {
+            c.width = 0; c.height = 0;
+            if (blob) {
+              resolve({ ...slide, width: w, height: h, jpgBlob: blob, jpgSize: blob.size, jpgDataUrl: '', pngDataUrl: '' });
+            } else {
+              resolve(slide);
+            }
+          }, 'image/jpeg', q);
+        } else {
+          const dataUrl = c.toDataURL('image/jpeg', q);
+          c.width = 0; c.height = 0;
+          resolve({ ...slide, width: w, height: h, jpgDataUrl: dataUrl, jpgBlob: null, jpgSize: Math.round(dataUrl.length * 0.74), pngDataUrl: '' });
+        }
+      };
+      img.onerror = () => {
+        revokeUrlPool(tempUrls);
+        resolve(slide);
+      };
+      img.src = src;
+    });
+  }
+
+  function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   function formatSizeMb(bytes) {
@@ -734,10 +836,12 @@
 
     const imgEl = box.querySelector('#l2p-lb-img');
     const titleEl = box.querySelector('#l2p-lb-title');
+    const lbUrls = [];
 
     function show() {
+      revokeUrlPool(lbUrls);
       const s = slides[idx];
-      imgEl.src = s.jpgDataUrl || s.pngDataUrl;
+      imgEl.src = slideImgUrl(s, lbUrls);
       titleEl.textContent = `第 ${idx + 1} / ${slides.length} 页 · ${s.timeRange || s.timestamp}${s.aiTitle ? ' · ' + s.aiTitle : ''}`;
     }
     const onKey = (e) => {
@@ -745,7 +849,7 @@
       else if (e.key === 'ArrowLeft' && idx > 0) { idx--; show(); }
       else if (e.key === 'ArrowRight' && idx < slides.length - 1) { idx++; show(); }
     };
-    function close() { document.removeEventListener('keydown', onKey); box.remove(); }
+    function close() { revokeUrlPool(lbUrls); document.removeEventListener('keydown', onKey); box.remove(); }
     box.querySelector('#l2p-lb-prev').onclick = () => { if (idx > 0) { idx--; show(); } };
     box.querySelector('#l2p-lb-next').onclick = () => { if (idx < slides.length - 1) { idx++; show(); } };
     box.querySelector('#l2p-lb-close').onclick = close;
@@ -768,6 +872,7 @@
 
     let activeLecIdx = 0;
     const activeSeekers = new Map();
+    const gridUrlPool = [];
     const isMulti = validLectures.length > 1;
     const courseTitle = (batchMeta && batchMeta.courseTitle) || validLectures[0].courseName || validLectures[0].title || '课程PPT';
 
@@ -903,11 +1008,12 @@
 
     function estimateBytes(slides) {
       const q = Number(qualSlider.value) || 88;
-      const factor = q >= 98 ? 1.15 : (q / 90) * (q / 90);
+      const factor = q >= 98 ? 1.15 : (q / 88) * (q / 88);
       let sum = 0;
       for (const s of slides) {
         if (s.selected === false) continue;
-        sum += (s.jpgDataUrl || s.pngDataUrl || '').length * 0.74 * factor;
+        const base = s.jpgSize || (s.jpgBlob ? s.jpgBlob.size : ((s.jpgDataUrl || s.pngDataUrl || '').length * 0.74));
+        sum += base * factor;
       }
       return Math.round(sum + 48000);
     }
@@ -990,6 +1096,7 @@
       renderLectureTabs();
       updateQualLabel();
 
+      revokeUrlPool(gridUrlPool);
       grid.innerHTML = '';
       let visibleNum = 0;
       slides.forEach((s, idx) => {
@@ -998,9 +1105,10 @@
         const card = document.createElement('div');
         card.style.cssText = `background:#111827;border:1px solid ${s.autoFiltered ? '#f59e0b' : '#334155'};border-radius:12px;overflow:hidden;opacity:${s.selected === false ? '0.45' : '1'};display:flex;flex-direction:column;`;
         const canRecapture = Boolean(lec.recaptureHelper || lec.streamUrl);
+        const imgSrc = slideImgUrl(s, gridUrlPool);
         card.innerHTML = `
           <div style="position:relative;background:#020617;cursor:zoom-in;" class="img-wrap" title="点击高清放大预览">
-            <img src="${s.jpgDataUrl || s.pngDataUrl}" style="width:100%;aspect-ratio:16/9;object-fit:contain;display:block;" />
+            <img src="${imgSrc}" loading="lazy" decoding="async" style="width:100%;aspect-ratio:16/9;object-fit:contain;display:block;" />
             ${s.autoFiltered ? `<span style="position:absolute;top:6px;left:8px;font-size:10px;background:rgba(217,119,6,0.9);color:#fff;padding:2px 7px;border-radius:6px;font-weight:700;">已过滤：${escapeHtml(s.autoFiltered)}</span>` : ''}
             ${s.mergedSteps > 1 ? `<span style="position:absolute;top:6px;right:8px;font-size:10px;background:rgba(16,185,129,0.85);color:#fff;padding:2px 6px;border-radius:6px;">终版(合${s.mergedSteps}步)</span>` : ''}
             <span style="position:absolute;bottom:6px;right:8px;font-size:11px;background:rgba(2,6,23,0.75);color:#e2e8f0;padding:2px 6px;border-radius:6px;">放大</span>
@@ -1043,8 +1151,10 @@
                 s.width = cap.width;
                 s.height = cap.height;
                 s.jpgDataUrl = cap.jpgDataUrl || (cap.toJpgDataUrl ? cap.toJpgDataUrl() : '');
+                s.jpgBlob = null;
                 s.pngDataUrl = '';
-                imgEl.src = s.jpgDataUrl;
+                compactSlideToBlob(s, Exporters, false);
+                imgEl.src = slideImgUrl(s, gridUrlPool);
                 jumpBtn.textContent = `${s.timestamp} (已微调)`;
               }
             }
@@ -1118,7 +1228,9 @@
       const imgB = dlg.querySelector('#l2p-cmp-img-b');
       const undoBtn = dlg.querySelector('#l2p-cmp-undo');
 
+      const cmpUrls = [];
       const closeDlg = () => {
+        revokeUrlPool(cmpUrls);
         document.removeEventListener('keydown', onKey);
         dlg.remove();
         render();
@@ -1135,6 +1247,7 @@
       };
 
       const paint = () => {
+        revokeUrlPool(cmpUrls);
         skipInactive();
         undoBtn.disabled = undoStack.length === 0;
         if (cursor >= queue.length) {
@@ -1148,8 +1261,8 @@
         reasonEl.textContent = `判定依据：${pair.reason}${pair.recommended === 'keep-before' ? ' · 推荐保留前页' : ' · 推荐保留后页（终版）'}`;
         capA.innerHTML = `<span>前页 · 原第 ${pair.idxA + 1} 页</span><span>${escapeHtml(a.timestamp || '')}</span>`;
         capB.innerHTML = `<span>后页 · 原第 ${pair.idxB + 1} 页</span><span>${escapeHtml(b.timestamp || '')}</span>`;
-        imgA.src = a.jpgDataUrl || a.pngDataUrl || '';
-        imgB.src = b.jpgDataUrl || b.pngDataUrl || '';
+        imgA.src = slideImgUrl(a, cmpUrls);
+        imgB.src = slideImgUrl(b, cmpUrls);
       };
 
       const act = (choice) => {
@@ -1222,8 +1335,10 @@
     if (ignoreBtn) {
       ignoreBtn.onclick = () => {
         const lec = currentLec();
-        const sampleSlide = lec.slides.find((s) => s.selected !== false && s.jpgDataUrl) || lec.slides[0];
-        if (!sampleSlide || !sampleSlide.jpgDataUrl) return alert('当前没有可用于框选的参考画面。');
+        const sampleSlide = lec.slides.find((s) => s.selected !== false && (s.jpgBlob || s.jpgDataUrl)) || lec.slides[0];
+        const igUrls = [];
+        const sampleSrc = slideImgUrl(sampleSlide, igUrls);
+        if (!sampleSrc) return alert('当前没有可用于框选的参考画面。');
 
         let draftRect = activeIgnoreRect ? { ...activeIgnoreRect } : null;
         const dlg = document.createElement('div');
@@ -1238,7 +1353,7 @@
               <button id="l2p-ig-close" style="padding:5px 10px;border:1px solid #475569;border-radius:7px;background:#1e293b;color:#cbd5e1;cursor:pointer;">✕</button>
             </div>
             <div id="l2p-ig-stage" style="position:relative;user-select:none;cursor:crosshair;background:#020617;border:1px solid #334155;border-radius:10px;overflow:hidden;">
-              <img src="${sampleSlide.jpgDataUrl}" draggable="false" style="width:100%;display:block;pointer-events:none;" />
+              <img src="${sampleSrc}" draggable="false" style="width:100%;display:block;pointer-events:none;" />
               <div id="l2p-ig-box" style="display:none;position:absolute;border:2px dashed #f59e0b;background:rgba(245,158,11,0.22);pointer-events:none;"></div>
             </div>
             <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px;">
@@ -1285,6 +1400,7 @@
         }
         function onUp() { dragging = false; }
         const cleanup = () => {
+          revokeUrlPool(igUrls);
           window.removeEventListener('mousemove', onMove);
           window.removeEventListener('mouseup', onUp);
           dlg.remove();
@@ -1310,12 +1426,17 @@
     if (ocrDedupBtn) {
       ocrDedupBtn.onclick = async () => {
         const lec = currentLec();
-        const activeSlides = lec.slides.filter((s) => s.selected !== false && !s.autoFiltered && s.jpgDataUrl);
+        const activeSlides = lec.slides.filter((s) => s.selected !== false && !s.autoFiltered && (s.jpgBlob || s.jpgDataUrl));
         if (activeSlides.length < 2) return alert('当前已选页面不足 2 页，无需去重。');
         const origText = ocrDedupBtn.textContent;
         ocrDedupBtn.disabled = true;
         try {
-          const items = activeSlides.map((s, idx) => ({ key: String(s.id || idx), slide: s, dataUrl: s.jpgDataUrl }));
+          const items = [];
+          for (let idx = 0; idx < activeSlides.length; idx++) {
+            const s = activeSlides[idx];
+            const dataUrl = s.jpgDataUrl || await blobToDataUrl(s.jpgBlob);
+            items.push({ key: String(s.id || idx), slide: s, dataUrl });
+          }
           ocrDedupBtn.textContent = `OCR 识别中 0/${items.length}...`;
           const ocrMap = await runLocalOcrBatch(items, (done, total) => {
             ocrDedupBtn.textContent = `OCR 识别中 ${done}/${total}...`;
@@ -1363,7 +1484,7 @@
         const cap = await helper.recaptureAt(clamped);
         if (!cap) throw new Error('未能解码该时间点画面');
         const ts = Exporters.formatTimestamp(clamped);
-        lec.slides.push({
+        const newSlide = compactSlideToBlob({
           id: lec.slides.length + 1,
           fileName: `slide_manual_${ts.replace(/:/g, '-')}.jpg`,
           pngDataUrl: '',
@@ -1377,7 +1498,8 @@
           timeRange: ts,
           selected: true,
           autoFiltered: '',
-        });
+        }, Exporters, false);
+        lec.slides.push(newSlide);
         lec.slides.sort((a, b) => (a.captureSec || a.startSec || 0) - (b.captureSec || b.startSec || 0));
         addTsInp.value = '';
         render();
@@ -1392,13 +1514,13 @@
     async function recompressSlides(slides) {
       const qPct = Number(qualSlider.value) || 88;
       const active = slides.filter((s) => s.selected !== false);
-      if (qPct >= 88 && qPct <= 92) return active;
+      // Skip re-encoding when user kept default quality (zero extra RAM/CPU!)
+      if (qPct >= 82 && qPct <= 92) return active;
       const quality = Math.max(0.55, Math.min(0.96, qPct / 100));
       const maxW = qPct <= 70 ? 1280 : (qPct <= 80 ? 1600 : 1920);
       const out = [];
-      for (const s of active) {
-        const r = await Engine.recompressDataUrl(s.jpgDataUrl || s.pngDataUrl, quality, maxW);
-        out.push({ ...s, width: r.width || s.width, height: r.height || s.height, jpgDataUrl: r.dataUrl || s.jpgDataUrl, pngDataUrl: '' });
+      for (let i = 0; i < active.length; i++) {
+        out.push(await recompressSlideToBlob(active[i], quality, maxW));
       }
       return out;
     }
@@ -1424,7 +1546,7 @@
             for (const item of validLectures) {
               preparedJobs.push({ ...item, slides: await recompressSlides(item.slides) });
             }
-            blob = new Blob([Exporters.buildMultiLecturePackZipBytes(courseTitle, preparedJobs, { preferJpeg: true, includeMerged: true, pdfLayout })], { type: 'application/zip' });
+            blob = await Exporters.buildMultiLecturePackZipBlob(courseTitle, preparedJobs, { preferJpeg: true, pdfLayout });
             filename = `${safeCourse}_合集_共${preparedJobs.length}节.zip`;
           } else if (fmt === 'batch-pptx' || fmt === 'batch-pdf') {
             const merged = [];
@@ -1436,20 +1558,20 @@
             }
             const mTitle = `${safeCourse}_合集_共${validLectures.length}节`;
             if (fmt === 'batch-pptx') {
-              blob = new Blob([Exporters.buildPptxBytes(merged, mTitle, { preferJpeg: true })], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+              blob = await Exporters.buildPptxBlob(merged, mTitle, { preferJpeg: true });
               filename = `${mTitle}.pptx`;
             } else {
-              blob = new Blob([Exporters.buildPdfBytes(merged, { layout: pdfLayout, showTimestamp: true, sections: pdfSections })], { type: 'application/pdf' });
+              blob = Exporters.buildPdfBlob(merged, { layout: pdfLayout, showTimestamp: true, sections: pdfSections });
               filename = `${mTitle}${pdfSuffix}.pdf`;
             }
           } else {
             const exportSlides = await recompressSlides(lec.slides);
             const job = { title: lec.title || safeLec, metaLine: lec.metaLine || '', slides: exportSlides, overallSummary: lec.overallSummary || '' };
             if (fmt === 'pptx') {
-              blob = new Blob([Exporters.buildPptxBytes(exportSlides, job.title, { preferJpeg: true })], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' });
+              blob = await Exporters.buildPptxBlob(exportSlides, job.title, { preferJpeg: true });
               filename = `${safeLec}.pptx`;
             } else if (fmt === 'pdf') {
-              blob = new Blob([Exporters.buildPdfBytes(exportSlides, { layout: pdfLayout, showTimestamp: true })], { type: 'application/pdf' });
+              blob = Exporters.buildPdfBlob(exportSlides, { layout: pdfLayout, showTimestamp: true });
               filename = `${safeLec}${pdfSuffix}.pdf`;
             } else if (fmt === 'html') {
               blob = new Blob([Exporters.buildHtmlHandout(job)], { type: 'text/html;charset=utf-8' });
@@ -1458,7 +1580,7 @@
               blob = new Blob([Exporters.buildMarkdownHandout(job)], { type: 'text/markdown;charset=utf-8' });
               filename = `${safeLec}_讲义.md`;
             } else if (fmt === 'zip') {
-              blob = new Blob([Exporters.buildStudyPackZipBytes(job, { preferJpeg: true, pdfLayout })], { type: 'application/zip' });
+              blob = await Exporters.buildStudyPackZipBlob(job, { preferJpeg: true, pdfLayout });
               filename = `${safeLec}_学习包.zip`;
             }
           }
@@ -1477,6 +1599,7 @@
     });
 
     overlay.querySelector('#l2p-close-modal').onclick = () => {
+      revokeUrlPool(gridUrlPool);
       activeSeekers.forEach((h) => { try { h.dispose(); } catch {} });
       validLectures.forEach((l) => { if (l.recaptureHelper && l.recaptureHelper.dispose) { try { l.recaptureHelper.dispose(); } catch {} } });
       overlay.remove();
@@ -1523,6 +1646,9 @@
     skipBlankFrames,
     filterDesktop,
     enableLocalOcr,
+    maxWidth = 1920,
+    jpegQuality = 0.90,
+    compactBatch = false,
     captions,
     chapters,
     keepSeeker,
@@ -1546,7 +1672,7 @@
       let firstWorker = null;
       let usedFirst = false;
       if (!totalDuration) {
-        firstWorker = await createStreamSeeker(streamUrl, fallbackVideo, { maxWidth: 1920, jpegQuality: 0.90 });
+        firstWorker = await createStreamSeeker(streamUrl, fallbackVideo, { maxWidth, jpegQuality });
         totalDuration = firstWorker.duration || 3600;
       }
       const startSec = Math.max(0, Math.min(totalDuration - 2, parseTimeInput(startSecInput, 0)));
@@ -1559,7 +1685,7 @@
         concurrency: concurrency || 8,
         createWorker: async () => {
           if (firstWorker && !usedFirst) { usedFirst = true; return firstWorker; }
-          return await createStreamSeeker(streamUrl, null, { maxWidth: 1920, jpegQuality: 0.90 });
+          return await createStreamSeeker(streamUrl, null, { maxWidth, jpegQuality });
         },
         classroomMode,
         threshold: classroomMode ? 0.14 : 0.032,
@@ -1622,13 +1748,15 @@
     const slides = res.slides.map((raw, idx) => {
       const id = idx + 1;
       const ts = Exporters.formatTimestamp(raw.captureSec);
-      return {
+      const slideObj = {
         id,
         fileName: `slide_${String(id).padStart(3, '0')}_${ts.replace(/:/g, '-')}.jpg`,
         pngDataUrl: '',
         jpgDataUrl: raw.jpgDataUrl,
+        jpgBlob: null,
+        jpgSize: 0,
         gray: raw.gray || null,
-        rgbSig: raw.rgbSig || null,
+        rgbSig: compactBatch ? null : (raw.rgbSig || null),
         edgeCount: raw.edgeCount || 0,
         width: raw.width,
         height: raw.height,
@@ -1645,6 +1773,8 @@
         aiSummary: '',
         selected: raw.selected !== false,
       };
+      // Convert base64 string -> native disk-spillable Blob immediately to keep V8 heap tiny!
+      return compactSlideToBlob(slideObj, Exporters, compactBatch);
     });
 
     let autoCaptionsCount = 0;
@@ -1764,6 +1894,17 @@
               </div>
             </div>
             <div id="l2p-sched-list" style="max-height:190px;overflow-y:auto;background:#0b1120;border:1px solid #1e293b;border-radius:10px;padding:6px;display:flex;flex-direction:column;gap:4px;"></div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;background:rgba(16,185,129,0.08);border:1px solid rgba(52,211,153,0.28);border-radius:8px;padding:6px 8px;font-size:11px;color:#a7f3d0;">
+              <label style="display:flex;align-items:center;gap:5px;cursor:pointer;flex:1;" title="提取完一节立即自动下载保存并释放内存，连续提取几十上百节永不崩溃">
+                <input id="l2p-opt-autosave" type="checkbox" style="accent-color:#10b981;" />
+                <span>逐节自动保存（大批量防崩）</span>
+              </label>
+              <select id="l2p-opt-autosave-fmt" style="padding:3px 6px;border-radius:6px;background:#0b1120;color:#e2e8f0;border:1px solid #334155;font-size:11px;">
+                <option value="pptx" selected>每节 PPTX</option>
+                <option value="pdf">每节 PDF</option>
+                <option value="handout">每节 A4 讲义</option>
+              </select>
+            </div>
           </div>
 
           <!-- Pane B: Single Playback Page -->
@@ -1864,6 +2005,10 @@
     const optAnim = dock.querySelector('#l2p-opt-anim');
     const optDedup = dock.querySelector('#l2p-opt-dedup');
     const optOcr = dock.querySelector('#l2p-opt-ocr');
+    const optAutoSave = dock.querySelector('#l2p-opt-autosave');
+    const optAutoSaveFmt = dock.querySelector('#l2p-opt-autosave-fmt');
+    let autoSaveUserTouched = false;
+    if (optAutoSave) optAutoSave.onchange = () => { autoSaveUserTouched = true; };
     const progBox = dock.querySelector('#l2p-prog-box');
     const progFill = dock.querySelector('#l2p-prog-fill');
     const progText = dock.querySelector('#l2p-prog-text');
@@ -1943,6 +2088,9 @@
 
       batchTools.style.display = 'flex';
       batchCount.textContent = `已选 ${state.selectedIds.size} / ${recorded.length} 节${unrecordedCount > 0 ? `（另有 ${unrecordedCount} 节未录制）` : ''}`;
+      if (optAutoSave && !autoSaveUserTouched) {
+        optAutoSave.checked = state.selectedIds.size >= 10;
+      }
 
       // Group by week
       const groups = new Map();
@@ -2134,14 +2282,25 @@
       }
     };
 
-    dock.querySelector('#l2p-btn-quick-zip').onclick = () => {
+    dock.querySelector('#l2p-btn-quick-zip').onclick = async () => {
       if (!state.lastResults.length) return;
-      const Exporters = global.LectureExporters;
-      const safe = (state.lastCourseTitle || '课程合集').replace(/[<>:"/\\|?*]/g, '_').slice(0, 56);
-      const blob = state.lastResults.length > 1
-        ? new Blob([Exporters.buildMultiLecturePackZipBytes(state.lastCourseTitle, state.lastResults, { preferJpeg: true, includeMerged: true })], { type: 'application/zip' })
-        : new Blob([Exporters.buildStudyPackZipBytes(state.lastResults[0], { preferJpeg: true })], { type: 'application/zip' });
-      triggerBlob(blob, state.lastResults.length > 1 ? `${safe}_合集_共${state.lastResults.length}节.zip` : `${safe}_学习包.zip`);
+      const btn = dock.querySelector('#l2p-btn-quick-zip');
+      const prevTxt = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '打包中...';
+      try {
+        const Exporters = global.LectureExporters;
+        const safe = (state.lastCourseTitle || '课程合集').replace(/[<>:"/\\|?*]/g, '_').slice(0, 56);
+        const blob = state.lastResults.length > 1
+          ? await Exporters.buildMultiLecturePackZipBlob(state.lastCourseTitle, state.lastResults, { preferJpeg: true })
+          : await Exporters.buildStudyPackZipBlob(state.lastResults[0], { preferJpeg: true });
+        triggerBlob(blob, state.lastResults.length > 1 ? `${safe}_合集_共${state.lastResults.length}节.zip` : `${safe}_学习包.zip`);
+      } catch (err) {
+        alert(`打包失败：${err && err.message || err}`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prevTxt;
+      }
     };
 
     stopBtn.onclick = () => { state.stopRequested = true; };
@@ -2183,8 +2342,18 @@
           const queue = state.schedules.filter((s) => s.hasReplay && state.selectedIds.has(s.scheduleId));
           if (!queue.length) throw new Error('请先勾选至少 1 节已录制的课时。');
 
+          const Exporters = global.LectureExporters;
           const results = [];
           const totalCount = queue.length;
+          const isLargeBatch = totalCount >= 8;
+          const autoSaveBatch = Boolean(optAutoSave && optAutoSave.checked);
+          const autoSaveFmt = (optAutoSaveFmt && optAutoSaveFmt.value) || 'pptx';
+          const batchConc = isLargeBatch ? Math.min(concurrency, 6) : concurrency;
+          const batchMaxW = isLargeBatch ? 1600 : 1920;
+          const batchQual = isLargeBatch ? 0.84 : 0.90;
+          let savedLectures = 0;
+          let savedPagesTotal = 0;
+          let failedCount = 0;
 
           for (let i = 0; i < totalCount; i++) {
             if (state.stopRequested) break;
@@ -2192,61 +2361,119 @@
             const rowTag = schedListEl.querySelector(`.l2p-row-tag[data-sid="${CSS.escape(item.scheduleId)}"]`);
             if (rowTag) { rowTag.textContent = '提取中...'; rowTag.style.color = '#38bdf8'; }
 
-            setLiveStatus(`正在获取第 ${i + 1}/${totalCount} 节流地址：${item.shortLabel}...`, Math.round((i / totalCount) * 100), true, false);
-            const cid = item.courseId || state.courseId;
-            const cap = await fetchCaptureDetails(cid, item.captureCode);
-            const targetUrl = streamChoice === 'instructor'
-              ? (cap.instructorUrl || cap.encoderUrl)
-              : (cap.encoderUrl || cap.instructorUrl);
+            try {
+              setLiveStatus(`正在获取第 ${i + 1}/${totalCount} 节流地址：${item.shortLabel}...`, Math.round((i / totalCount) * 100), true, false);
+              const cid = item.courseId || state.courseId;
+              const cap = await fetchCaptureDetails(cid, item.captureCode);
+              const targetUrl = streamChoice === 'instructor'
+                ? (cap.instructorUrl || cap.encoderUrl)
+                : (cap.encoderUrl || cap.instructorUrl);
 
-            if (!targetUrl) {
-              if (rowTag) { rowTag.textContent = '无视频源'; rowTag.style.color = '#f87171'; }
-              continue;
+              if (!targetUrl) {
+                if (rowTag) { rowTag.textContent = '无视频源'; rowTag.style.color = '#f87171'; }
+                failedCount++;
+                continue;
+              }
+
+              const lecRes = await extractSingleStreamSlides({
+                streamUrl: targetUrl,
+                fallbackVideo: null,
+                knownDuration: item.durationSec || 0,
+                title: item.suggestedTitle,
+                shortLabel: item.shortLabel,
+                metaLine: item.metaLine,
+                courseName: item.courseName || state.courseName,
+                streamChoice,
+                stepSec,
+                concurrency: batchConc,
+                maxAdaptiveStepSec,
+                startSecInput: '00:00',
+                endSecInput: '',
+                mergeAnimations,
+                globalDedup,
+                skipBlankFrames,
+                filterDesktop,
+                enableLocalOcr,
+                maxWidth: batchMaxW,
+                jpegQuality: batchQual,
+                compactBatch: totalCount >= 5,
+                captions: cap.captions,
+                chapters: cap.chapters,
+                keepSeeker: false,
+                shouldStop: () => state.stopRequested,
+                onSlidePreview: (jpg) => {
+                  progThumb.style.display = 'block';
+                  progThumb.src = jpg;
+                },
+                onProgress: (pct, count, seeks, modeLabel, elapsed, span, phase, totalUnique) => {
+                  const overallPct = Math.round(((i + pct / 100) / totalCount) * 100);
+                  setLiveStatus(formatPhaseMsg(`批量 ${i + 1}/${totalCount}（${item.shortLabel}）· `, pct, count, modeLabel, elapsed, span, phase, totalUnique), overallPct, true, false);
+                },
+              });
+
+              const validSlides = lecRes.slides.filter((s) => s.selected !== false);
+              const validPptCnt = validSlides.length;
+
+              if (autoSaveBatch && validPptCnt > 0) {
+                const prefix = String(i + 1).padStart(2, '0');
+                const safeLec = String(lecRes.title || item.shortLabel || `lecture_${prefix}`).replace(/[<>:"/\\|?*]/g, '_').slice(0, 60);
+                let outBlob = null;
+                let outName = '';
+                if (autoSaveFmt === 'pdf') {
+                  outBlob = Exporters.buildPdfBlob(validSlides, { layout: 'single', showTimestamp: true });
+                  outName = `${prefix}_${safeLec}.pdf`;
+                } else if (autoSaveFmt === 'handout') {
+                  outBlob = Exporters.buildPdfBlob(validSlides, { layout: 'handout', showTimestamp: true });
+                  outName = `${prefix}_${safeLec}_笔记讲义.pdf`;
+                } else {
+                  outBlob = await Exporters.buildPptxBlob(validSlides, lecRes.title, { preferJpeg: true });
+                  outName = `${prefix}_${safeLec}.pptx`;
+                }
+                triggerBlob(outBlob, outName);
+                savedLectures++;
+                savedPagesTotal += validPptCnt;
+                // Release ALL slide image blobs & buffers immediately so peak RAM stays constant even across 50-100 lectures!
+                for (const s of lecRes.slides) {
+                  s.jpgBlob = null;
+                  s.jpgDataUrl = '';
+                  s.pngDataUrl = '';
+                  s.gray = null;
+                  s.rgbSig = null;
+                  s.hiResSig = null;
+                }
+                lecRes.slides.length = 0;
+                if (rowTag) { rowTag.textContent = `✓ 已存 ${validPptCnt}页`; rowTag.style.color = '#34d399'; }
+                await sleepMs(450);
+              } else {
+                results.push(lecRes);
+                if (rowTag) { rowTag.textContent = `✓ ${validPptCnt}页`; rowTag.style.color = '#34d399'; }
+              }
+            } catch (lecErr) {
+              failedCount++;
+              if (rowTag) { rowTag.textContent = '跳过(异常)'; rowTag.style.color = '#f87171'; }
+              setLiveStatus(`第 ${i + 1}/${totalCount} 节（${item.shortLabel}）提取异常已跳过，继续下一节...`, Math.round(((i + 1) / totalCount) * 100), true, false);
             }
 
-            const lecRes = await extractSingleStreamSlides({
-              streamUrl: targetUrl,
-              fallbackVideo: null,
-              knownDuration: item.durationSec || 0,
-              title: item.suggestedTitle,
-              shortLabel: item.shortLabel,
-              metaLine: item.metaLine,
-              courseName: item.courseName || state.courseName,
-              streamChoice,
-              stepSec,
-              concurrency,
-              maxAdaptiveStepSec,
-              startSecInput: '00:00',
-              endSecInput: '',
-              mergeAnimations,
-              globalDedup,
-              skipBlankFrames,
-              filterDesktop,
-              enableLocalOcr,
-              captions: cap.captions,
-              chapters: cap.chapters,
-              keepSeeker: false,
-              shouldStop: () => state.stopRequested,
-              onSlidePreview: (jpg) => {
-                progThumb.style.display = 'block';
-                progThumb.src = jpg;
-              },
-              onProgress: (pct, count, seeks, modeLabel, elapsed, span, phase, totalUnique) => {
-                const overallPct = Math.round(((i + pct / 100) / totalCount) * 100);
-                setLiveStatus(formatPhaseMsg(`批量 ${i + 1}/${totalCount}（${item.shortLabel}）· `, pct, count, modeLabel, elapsed, span, phase, totalUnique), overallPct, true, false);
-              },
-            });
-
-            results.push(lecRes);
-            const validPptCnt = lecRes.slides.filter((s) => s.selected !== false).length;
-            if (rowTag) { rowTag.textContent = `✓ ${validPptCnt}页`; rowTag.style.color = '#34d399'; }
+            // Give Chromium GPU/DXVA decoder & GC a brief 350ms cooldown between lectures so hardware decoders never exhaust!
+            progThumb.removeAttribute('src');
+            progThumb.style.display = 'none';
+            if (i + 1 < totalCount && !state.stopRequested) {
+              await sleepMs(350);
+            }
           }
 
-          if (!results.length) throw new Error('未能提取到有效课时，请确认所选课时已有可播放的录播视频。');
-          const totalValid = results.reduce((a, b) => a + b.slides.filter((s) => s.selected !== false).length, 0);
-          setLiveStatus(`批量提取完成：共 ${results.length} 节，有效 PPT ${totalValid} 页`, 100, false, false);
-          showResultActions(results, state.courseName || results[0].courseName || '课程合集');
-          openBatchReviewModal(results, { courseTitle: state.courseName || results[0].courseName || '课程合集' });
+          if (autoSaveBatch) {
+            if (!savedLectures) throw new Error('未能提取到有效课时，请确认所选课时已有可播放的录播视频。');
+            const failNote = failedCount > 0 ? `，跳过异常 ${failedCount} 节` : '';
+            setLiveStatus(`大批量逐节保存完成：已自动下载 ${savedLectures} 节（共 ${savedPagesTotal} 页 PPT${failNote}）`, 100, false, false);
+          } else {
+            if (!results.length) throw new Error('未能提取到有效课时，请确认所选课时已有可播放的录播视频。');
+            const totalValid = results.reduce((a, b) => a + b.slides.filter((s) => s.selected !== false).length, 0);
+            const failNote = failedCount > 0 ? `，跳过异常 ${failedCount} 节` : '';
+            setLiveStatus(`批量提取完成：共 ${results.length} 节，有效 PPT ${totalValid} 页${failNote}`, 100, false, false);
+            showResultActions(results, state.courseName || results[0].courseName || '课程合集');
+            openBatchReviewModal(results, { courseTitle: state.courseName || results[0].courseName || '课程合集' });
+          }
         } else {
           // Single-lecture playback extraction
           const route = parseXjtuRoute();

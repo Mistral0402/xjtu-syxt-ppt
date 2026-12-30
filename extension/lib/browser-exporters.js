@@ -19,10 +19,28 @@
     CRC_TABLE[n] = c >>> 0;
   }
 
-  function crc32(bytes) {
-    let c = 0xffffffff;
+  function crc32Update(c, bytes) {
     for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return c >>> 0;
+  }
+
+  function crc32(bytes) {
+    return (crc32Update(0xffffffff, bytes) ^ 0xffffffff) >>> 0;
+  }
+
+  async function crc32Blob(blob) {
+    let c = 0xffffffff;
+    const chunkSize = 1048576; // 1 MB streaming slices -> constant low RAM even on 500MB+ batches
+    for (let pos = 0; pos < blob.size; pos += chunkSize) {
+      const slice = blob.slice(pos, Math.min(blob.size, pos + chunkSize));
+      const buf = new Uint8Array(await slice.arrayBuffer());
+      c = crc32Update(c, buf);
+    }
     return (c ^ 0xffffffff) >>> 0;
+  }
+
+  function isBlobLike(v) {
+    return Boolean(v && typeof Blob !== 'undefined' && v instanceof Blob);
   }
 
   function concatBytes(arrays) {
@@ -53,6 +71,69 @@
       return out;
     }
     return new Uint8Array(Buffer.from(b64, 'base64'));
+  }
+
+  function dataUrlToBlob(dataUrl, mime) {
+    const bytes = dataUrlToBytes(dataUrl);
+    return new Blob([bytes], { type: mime || 'image/jpeg' });
+  }
+
+  async function createZipBlob(entries, mimeType) {
+    const localParts = [];
+    const centralParts = [];
+    let offset = 0;
+
+    for (const entry of entries) {
+      const nameBytes = encoder.encode(entry.name.replace(/\\/g, '/'));
+      const isBlob = isBlobLike(entry.data);
+      const payload = isBlob ? entry.data : toBytes(entry.data);
+      const size = isBlob ? payload.size : payload.length;
+      const crc = isBlob ? await crc32Blob(payload) : crc32(payload);
+
+      const lfh = new Uint8Array(30);
+      const lv = new DataView(lfh.buffer);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true); // UTF-8
+      lv.setUint16(8, 0, true);      // Store
+      lv.setUint16(10, 0, true);
+      lv.setUint16(12, 0x5421, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, size, true);
+      lv.setUint32(22, size, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lv.setUint16(28, 0, true);
+      localParts.push(lfh, nameBytes, payload);
+
+      const cdh = new Uint8Array(46);
+      const cv = new DataView(cdh.buffer);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, 0, true);
+      cv.setUint16(14, 0x5421, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, size, true);
+      cv.setUint32(24, size, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint32(42, offset, true);
+      centralParts.push(cdh, nameBytes);
+
+      offset += lfh.length + nameBytes.length + size;
+    }
+
+    const central = concatBytes(centralParts);
+    const eocd = new Uint8Array(22);
+    const ev = new DataView(eocd.buffer);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, central.length, true);
+    ev.setUint32(16, offset, true);
+
+    return new Blob([...localParts, central, eocd], { type: mimeType || 'application/zip' });
   }
 
   function createZipBytes(entries) {
@@ -211,7 +292,7 @@
       .join('');
   }
 
-  function buildPptxBytes(slides, title, opts) {
+  function buildPptxEntries(slides, title, opts, allowBlob) {
     const active = slides.filter((s) => s.selected !== false);
     if (!active.length) throw new Error('请至少勾选一页 PPT 再导出。');
     const preferJpeg = Boolean(opts && opts.preferJpeg);
@@ -237,14 +318,14 @@
       const s = active[i];
       const num = i + 1;
       const relId = `rId${num + 3}`;
-      const hasJpeg = Boolean(s.jpgBytes || s.jpgDataUrl);
+      const hasJpeg = Boolean((allowBlob && s.jpgBlob) || s.jpgBytes || s.jpgDataUrl);
       const hasPng = Boolean(s.pngBytes || s.pngDataUrl);
       const useJpeg = (preferJpeg && hasJpeg) || (!hasPng && hasJpeg);
       const imgExt = useJpeg ? 'jpeg' : 'png';
-      const imgBytes = useJpeg
-        ? (s.jpgBytes || dataUrlToBytes(s.jpgDataUrl))
+      const imgData = useJpeg
+        ? ((allowBlob && s.jpgBlob) || s.jpgBytes || dataUrlToBytes(s.jpgDataUrl))
         : (s.pngBytes || dataUrlToBytes(s.pngDataUrl));
-      entries.push({ name: `ppt/media/image${num}.${imgExt}`, data: imgBytes });
+      entries.push({ name: `ppt/media/image${num}.${imgExt}`, data: imgData });
 
       const imgW = s.width || 1280;
       const imgH = s.height || 720;
@@ -433,7 +514,18 @@
       }
     );
 
-    return createZipBytes(entries);
+    return entries;
+  }
+
+  function buildPptxBytes(slides, title, opts) {
+    return createZipBytes(buildPptxEntries(slides, title, opts, false));
+  }
+
+  async function buildPptxBlob(slides, title, opts) {
+    return await createZipBlob(
+      buildPptxEntries(slides, title, opts, true),
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    );
   }
 
   // --- PDF 1.4 Builder (Supports single full-bleed & A4 2-up note handout + UTF-16BE /Outlines bookmarks) ---
@@ -451,7 +543,7 @@
     return String(str || '').replace(/[^\x20-\x7e]/g, ' ').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
   }
 
-  function buildPdfBytes(slides, opts) {
+  function buildPdfParts(slides, opts, allowBlob) {
     const active = slides.filter((s) => s.selected !== false);
     if (!active.length) throw new Error('请至少勾选一页 PPT 再导出。');
 
@@ -460,9 +552,15 @@
     const sections = Array.isArray(opts && opts.sections) ? opts.sections : null;
 
     const objects = [];
-    const addObj = (bytes) => {
-      objects.push(bytes);
+    const addObj = (partOrParts) => {
+      objects.push(Array.isArray(partOrParts) ? partOrParts : (partOrParts ? [partOrParts] : []));
       return objects.length;
+    };
+    const partSize = (p) => (isBlobLike(p) ? p.size : p.length);
+    const getImgPayload = (s) => {
+      if (allowBlob && s.jpgBlob) return { data: s.jpgBlob, len: s.jpgBlob.size };
+      const bytes = s.jpgBytes || dataUrlToBytes(s.jpgDataUrl);
+      return { data: bytes, len: bytes.length };
     };
 
     const catalogId = addObj(null);
@@ -475,7 +573,6 @@
     const slideToPageId = [];
 
     if (layout === 'handout') {
-      // A4 Portrait (595 x 842 pt): 2 slides stacked on left + 9 ruled note lines on right
       const A4_W = 595;
       const A4_H = 842;
       const totalSheets = Math.ceil(active.length / 2);
@@ -487,20 +584,18 @@
       for (let sheetIdx = 0; sheetIdx < totalSheets; sheetIdx++) {
         const pair = active.slice(sheetIdx * 2, sheetIdx * 2 + 2);
         const xObjRefs = [];
-        const ops = [
-          '1 1 1 rg 0 0 595 842 re f',
-        ];
+        const ops = ['1 1 1 rg 0 0 595 842 re f'];
 
         pair.forEach((s, slotIdx) => {
           const globalNum = sheetIdx * 2 + slotIdx + 1;
-          const jpgBytes = s.jpgBytes || dataUrlToBytes(s.jpgDataUrl);
+          const img = getImgPayload(s);
           const width = s.width || 1280;
           const height = s.height || 720;
-          const imgObjId = addObj(concatBytes([
-            encoder.encode(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpgBytes.length} >>\nstream\n`),
-            jpgBytes,
+          const imgObjId = addObj([
+            encoder.encode(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.len} >>\nstream\n`),
+            img.data,
             encoder.encode('\nendstream'),
-          ]));
+          ]);
           const imName = `/Im${slotIdx}`;
           xObjRefs.push(`${imName} ${imgObjId} 0 R`);
 
@@ -513,16 +608,12 @@
           const imgX = 30;
           const imgY = Math.round((slot.labelY - 14 - drawH) * 10) / 10;
 
-          // Slide header label (#01 · 00:15)
           const tsAscii = escapePdfAscii(`Slide ${String(globalNum).padStart(2, '0')}  |  ${s.timestamp || ''}`);
           ops.push(`0.2 0.25 0.35 rg BT /F1 10 Tf ${imgX} ${slot.labelY} Td (${tsAscii}) Tj ET`);
           ops.push(`0.45 0.52 0.62 rg BT /F1 9 Tf 368 ${slot.labelY} Td (Notes) Tj ET`);
-
-          // Draw slide JPEG + crisp border
           ops.push(`q ${drawW} 0 0 ${drawH} ${imgX} ${imgY} cm ${imName} Do Q`);
           ops.push(`0.78 0.82 0.88 RG 0.6 w ${imgX} ${imgY} ${drawW} ${drawH} re S`);
 
-          // 10 horizontal ruled note lines on the right column (x: 366..565)
           ops.push('0.80 0.84 0.89 RG 0.55 w');
           const lineTop = slot.labelY - 18;
           for (let ln = 0; ln < 10; ln++) {
@@ -532,17 +623,16 @@
           }
         });
 
-        // Subtle middle divider + page footer
         ops.push('0.88 0.90 0.93 RG 0.5 w 30 422 m 565 422 l S');
         const footTxt = escapePdfAscii(`xjtu-syxt-ppt Handout  -  Page ${sheetIdx + 1} / ${totalSheets}`);
         ops.push(`0.50 0.55 0.62 rg BT /F1 8.5 Tf 220 26 Td (${footTxt}) Tj ET`);
 
         const streamBytes = encoder.encode(ops.join('\n') + '\n');
-        const contentObjId = addObj(concatBytes([
+        const contentObjId = addObj([
           encoder.encode(`<< /Length ${streamBytes.length} >>\nstream\n`),
           streamBytes,
           encoder.encode('endstream'),
-        ]));
+        ]);
 
         const pageObjId = addObj(
           encoder.encode(`<< /Type /Page /Parent ${pagesId} 0 R /MediaBox [0 0 ${A4_W} ${A4_H}] /Resources << /XObject << ${xObjRefs.join(' ')} >> /Font << /F1 ${fontId} 0 R >> >> /Contents ${contentObjId} 0 R >>`)
@@ -553,7 +643,7 @@
     } else {
       for (let idx = 0; idx < active.length; idx++) {
         const s = active[idx];
-        const jpgBytes = s.jpgBytes || dataUrlToBytes(s.jpgDataUrl);
+        const img = getImgPayload(s);
         const width = s.width || 1280;
         const height = s.height || 720;
         const pageW = 842;
@@ -561,11 +651,11 @@
         const footH = showTimestamp ? 24 : 0;
         const pageH = imgH + footH;
 
-        const imgObjId = addObj(concatBytes([
-          encoder.encode(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpgBytes.length} >>\nstream\n`),
-          jpgBytes,
+        const imgObjId = addObj([
+          encoder.encode(`<< /Type /XObject /Subtype /Image /Width ${width} /Height ${height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${img.len} >>\nstream\n`),
+          img.data,
           encoder.encode('\nendstream'),
-        ]));
+        ]);
 
         const ops = [];
         if (footH) {
@@ -575,11 +665,11 @@
         }
         ops.push(`q\n${pageW} 0 0 ${imgH} 0 ${footH} cm\n/Im0 Do\nQ\n`);
         const streamBytes = encoder.encode(ops.join('\n'));
-        const contentObjId = addObj(concatBytes([
+        const contentObjId = addObj([
           encoder.encode(`<< /Length ${streamBytes.length} >>\nstream\n`),
           streamBytes,
           encoder.encode('endstream'),
-        ]));
+        ]);
 
         const fontRes = fontId ? ` /Font << /F1 ${fontId} 0 R >>` : '';
         const pageObjId = addObj(
@@ -590,7 +680,6 @@
       }
     }
 
-    // Build UTF-16BE /Outlines bookmark tree (flat slides or grouped multi-lecture sections)
     let outlinesId = null;
     if (slideToPageId.length > 0) {
       outlinesId = addObj(null);
@@ -612,23 +701,23 @@
           const nextSec = si + 1 < secIds.length ? `/Next ${secIds[si + 1]} 0 R ` : '';
           const cids = secInfo.childIds;
           const childLinks = cids.length ? `/First ${cids[0]} 0 R /Last ${cids[cids.length - 1]} 0 R /Count ${cids.length} ` : '';
-          objects[secInfo.secObjId - 1] = encoder.encode(
+          objects[secInfo.secObjId - 1] = [encoder.encode(
             `<< /Title ${encodePdfUtf16BeHex(secInfo.title)} /Parent ${outlinesId} 0 R ${prevSec}${nextSec}${childLinks}/Dest [${slideToPageId[secInfo.secStart]} 0 R /Fit] >>`
-          );
+          )];
           cids.forEach((cid, ci) => {
             const slideIdx = secInfo.secStart + ci;
             const s = active[slideIdx];
             const label = `第 ${ci + 1} 页${s.timestamp ? ' · ' + s.timestamp : ''}`;
             const pRef = ci > 0 ? `/Prev ${cids[ci - 1]} 0 R ` : '';
             const nRef = ci + 1 < cids.length ? `/Next ${cids[ci + 1]} 0 R ` : '';
-            objects[cid - 1] = encoder.encode(
+            objects[cid - 1] = [encoder.encode(
               `<< /Title ${encodePdfUtf16BeHex(label)} /Parent ${secInfo.secObjId} 0 R ${pRef}${nRef}/Dest [${slideToPageId[slideIdx]} 0 R /Fit] >>`
-            );
+            )];
           });
         });
-        objects[outlinesId - 1] = encoder.encode(
+        objects[outlinesId - 1] = [encoder.encode(
           `<< /Type /Outlines /First ${secIds[0]} 0 R /Last ${secIds[secIds.length - 1]} 0 R /Count ${secIds.length} >>`
-        );
+        )];
       } else {
         const itemIds = active.map(() => addObj(null));
         itemIds.forEach((oid, idx) => {
@@ -636,19 +725,19 @@
           const label = `第 ${idx + 1} 页${s.timestamp ? ' · ' + s.timestamp : ''}`;
           const pRef = idx > 0 ? `/Prev ${itemIds[idx - 1]} 0 R ` : '';
           const nRef = idx + 1 < itemIds.length ? `/Next ${itemIds[idx + 1]} 0 R ` : '';
-          objects[oid - 1] = encoder.encode(
+          objects[oid - 1] = [encoder.encode(
             `<< /Title ${encodePdfUtf16BeHex(label)} /Parent ${outlinesId} 0 R ${pRef}${nRef}/Dest [${slideToPageId[idx]} 0 R /Fit] >>`
-          );
+          )];
         });
-        objects[outlinesId - 1] = encoder.encode(
+        objects[outlinesId - 1] = [encoder.encode(
           `<< /Type /Outlines /First ${itemIds[0]} 0 R /Last ${itemIds[itemIds.length - 1]} 0 R /Count ${itemIds.length} >>`
-        );
+        )];
       }
     }
 
     const outlineRef = outlinesId ? ` /Outlines ${outlinesId} 0 R /PageMode /UseOutlines` : '';
-    objects[catalogId - 1] = encoder.encode(`<< /Type /Catalog /Pages ${pagesId} 0 R${outlineRef} >>`);
-    objects[pagesId - 1] = encoder.encode(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`);
+    objects[catalogId - 1] = [encoder.encode(`<< /Type /Catalog /Pages ${pagesId} 0 R${outlineRef} >>`)];
+    objects[pagesId - 1] = [encoder.encode(`<< /Type /Pages /Kids [${pageIds.map((id) => `${id} 0 R`).join(' ')}] /Count ${pageIds.length} >>`)];
 
     const header = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]);
     const chunks = [header];
@@ -659,8 +748,14 @@
       offsets.push(byteOffset);
       const head = encoder.encode(`${i + 1} 0 obj\n`);
       const tail = encoder.encode('\nendobj\n');
-      chunks.push(head, objects[i], tail);
-      byteOffset += head.length + objects[i].length + tail.length;
+      chunks.push(head);
+      byteOffset += head.length;
+      for (const p of objects[i]) {
+        chunks.push(p);
+        byteOffset += partSize(p);
+      }
+      chunks.push(tail);
+      byteOffset += tail.length;
     }
 
     const xrefStart = byteOffset;
@@ -670,8 +765,15 @@
     }
     xref += `trailer\n<< /Size ${objects.length + 1} /Root ${catalogId} 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
     chunks.push(encoder.encode(xref));
+    return chunks;
+  }
 
-    return concatBytes(chunks);
+  function buildPdfBytes(slides, opts) {
+    return concatBytes(buildPdfParts(slides, opts, false));
+  }
+
+  function buildPdfBlob(slides, opts) {
+    return new Blob(buildPdfParts(slides, opts, true), { type: 'application/pdf' });
   }
 
   // --- Markdown & HTML Handouts ---
@@ -819,19 +921,97 @@
     return createZipBytes(entries);
   }
 
+  async function buildStudyPackZipBlob(job, opts) {
+    const active = (job.slides || []).filter((s) => s.selected !== false);
+    const safeTitle = String(job.title || 'lecture').replace(/[<>:"/\\|?*]/g, '_').slice(0, 60) || 'lecture';
+    const preferJpeg = !opts || opts.preferJpeg !== false;
+    const pdfLayout = (opts && opts.pdfLayout) || 'single';
+    const entries = [
+      { name: `${safeTitle}.pptx`, data: await buildPptxBlob(active, job.title, { preferJpeg }) },
+      { name: `${safeTitle}.pdf`, data: buildPdfBlob(active, { layout: pdfLayout, showTimestamp: true }) },
+      ...active.map((s, i) => {
+        const useJpg = (preferJpeg && (s.jpgBlob || s.jpgBytes || s.jpgDataUrl)) || !(s.pngBytes || s.pngDataUrl);
+        const rawName = s.fileName || `slide_${String(i + 1).padStart(3, '0')}.${useJpg ? 'jpg' : 'png'}`;
+        const imgName = useJpg ? rawName.replace(/\.png$/i, '.jpg') : rawName;
+        const imgData = useJpg
+          ? (s.jpgBlob || s.jpgBytes || dataUrlToBytes(s.jpgDataUrl))
+          : (s.pngBytes || dataUrlToBytes(s.pngDataUrl));
+        return { name: `slides/${imgName}`, data: imgData };
+      }),
+    ];
+    return await createZipBlob(entries, 'application/zip');
+  }
+
+  /**
+   * Zero-copy multi-lecture ZIP Blob builder (safe for 20-50+ lectures without OOM!).
+   * Avoids redundant base64 HTML copies and skips duplicating merged decks inside >8-lecture ZIPs
+   * (users can export merged PPTX / merged PDF directly via zero-copy Blob buttons).
+   */
+  async function buildMultiLecturePackZipBlob(courseTitle, lectureJobs, opts) {
+    const validJobs = (lectureJobs || []).filter((j) => j && Array.isArray(j.slides) && j.slides.some((s) => s.selected !== false));
+    if (!validJobs.length) throw new Error('请至少保留一节包含有效 PPT 的课时再打包导出。');
+
+    const preferJpeg = !opts || opts.preferJpeg !== false;
+    const includeMerged = opts && typeof opts.includeMerged === 'boolean'
+      ? opts.includeMerged
+      : (validJobs.length <= 8);
+    const pdfLayout = (opts && opts.pdfLayout) || 'single';
+    const safeCourse = String(courseTitle || '课程合集').replace(/[<>:"/\\|?*]/g, '_').slice(0, 50) || '课程合集';
+    const entries = [];
+    const mergedSlides = [];
+    const pdfSections = [];
+
+    for (let idx = 0; idx < validJobs.length; idx++) {
+      const job = validJobs[idx];
+      const active = job.slides.filter((s) => s.selected !== false);
+      pdfSections.push({ title: job.shortLabel || job.title || `第 ${idx + 1} 节`, startIndex: mergedSlides.length });
+      const prefix = String(idx + 1).padStart(2, '0');
+      const safeName = String(job.title || `第${idx + 1}节`).replace(/[<>:"/\\|?*]/g, '_').slice(0, 56) || `lecture_${prefix}`;
+      const folder = `${prefix}_${safeName}`;
+      entries.push(
+        { name: `${folder}/${safeName}.pptx`, data: await buildPptxBlob(active, job.title, { preferJpeg }) },
+        { name: `${folder}/${safeName}.pdf`, data: buildPdfBlob(active, { layout: pdfLayout, showTimestamp: true }) }
+      );
+      if (includeMerged && validJobs.length > 1) {
+        active.forEach((s) => {
+          mergedSlides.push({
+            ...s,
+            aiTitle: s.aiTitle ? `[${job.shortLabel || safeName}] ${s.aiTitle}` : `[${job.shortLabel || safeName}]`,
+          });
+        });
+      }
+    }
+
+    if (includeMerged && validJobs.length > 1 && mergedSlides.length) {
+      const mergedTitle = `${safeCourse}_合集_共${validJobs.length}节`;
+      entries.push(
+        { name: `${mergedTitle}.pptx`, data: await buildPptxBlob(mergedSlides, mergedTitle, { preferJpeg }) },
+        { name: `${mergedTitle}.pdf`, data: buildPdfBlob(mergedSlides, { layout: pdfLayout, showTimestamp: true, sections: pdfSections }) }
+      );
+    }
+
+    return await createZipBlob(entries, 'application/zip');
+  }
+
   const api = {
     createZipBytes,
+    createZipBlob,
     buildPptxBytes,
+    buildPptxBlob,
     buildPdfBytes,
+    buildPdfBlob,
     buildMarkdownHandout,
     buildHtmlHandout,
     buildStudyPackZipBytes,
+    buildStudyPackZipBlob,
     buildMultiLecturePackZipBytes,
+    buildMultiLecturePackZipBlob,
     parseSubtitles,
     parsePlatformCaptions,
     alignTranscriptToSlides,
     formatTimestamp,
     dataUrlToBytes,
+    dataUrlToBlob,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
